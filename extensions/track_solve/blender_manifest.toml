@@ -1,0 +1,16 @@
+schema_version = "1.0.0"
+
+id = "track_solve"
+version = "1.0.0"
+name = "Auto Track"
+tagline = "Track a clip, solve its camera and report how good the solve is"
+maintainer = "blender-tools contributors"
+type = "add-on"
+tags = ["Tracking", "Camera"]
+
+blender_version_min = "5.3.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "/tracksolve/command.py", "/tracksolve/headless.py"]

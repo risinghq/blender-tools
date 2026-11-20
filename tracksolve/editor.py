@@ -1,0 +1,89 @@
+"""The Movie Clip Editor context and every bpy.ops call the tracker makes."""
+
+import bpy
+
+
+def _clip_area():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == "CLIP_EDITOR":
+                return window, area
+    window = bpy.context.window_manager.windows[0]
+    area = window.screen.areas[0]
+    area.type = "CLIP_EDITOR"
+    return window, area
+
+
+class ClipEditor:
+    """A clip editor showing one clip, with the operators run inside it.
+
+    Uses the first open clip editor, or turns the first area of the first
+    window into one, which is what a background session needs.
+    """
+
+    def __init__(self, clip):
+        self.clip = clip
+        window, self.area = _clip_area()
+        self.space = self.area.spaces.active
+        self.space.clip = clip
+        self.space.mode = "TRACKING"
+        region = next(r for r in self.area.regions if r.type == "WINDOW")
+        self.override = {
+            "window": window,
+            "screen": window.screen,
+            "area": self.area,
+            "region": region,
+        }
+
+    def goto(self, frame):
+        bpy.context.scene.frame_set(frame)
+        # In background mode the clip editor does not follow the scene frame.
+        self.space.clip_user.frame_current = frame
+
+    def _select(self, chosen):
+        names = {t.name for t in chosen}
+        for track in self.clip.tracking.tracks:
+            track.select = track.name in names
+
+    def detect(self, frame, threshold, min_distance, margin):
+        """Add features on frame and return the new tracks."""
+        tracks = self.clip.tracking.tracks
+        before = {t.name for t in tracks}
+        self.goto(frame)
+        self._select([])
+        with bpy.context.temp_override(**self.override):
+            bpy.ops.clip.detect_features(
+                placement="FRAME",
+                threshold=threshold,
+                min_distance=min_distance,
+                margin=margin,
+            )
+        return [t for t in tracks if t.name not in before]
+
+    def track(self, tracks, frame):
+        """Track tracks from frame to both ends of the clip."""
+        for backwards in (False, True):
+            self.goto(frame)
+            self._select(tracks)
+            with bpy.context.temp_override(**self.override):
+                bpy.ops.clip.track_markers(backwards=backwards, sequence=True)
+
+    def delete(self, tracks):
+        if not tracks:
+            return
+        self._select(tracks)
+        with bpy.context.temp_override(**self.override):
+            bpy.ops.clip.delete_track()
+
+    def solve(self):
+        with bpy.context.temp_override(**self.override):
+            bpy.ops.clip.solve_camera()
+
+
+def save_blend(path):
+    """Write the open file to path with paths relative to it.
+
+    The clip must resolve when this runs. A clip that does not load is
+    stored as 256x256, which corrupts its focal length in millimetres.
+    """
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), relative_remap=True)

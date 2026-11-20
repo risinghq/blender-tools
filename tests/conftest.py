@@ -1,0 +1,56 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tracksolve.command import LINUX_BLENDER
+
+ROOT = Path(__file__).resolve().parents[1]
+BLENDER_TIMEOUT = 900
+
+
+def blender_binary():
+    path = os.environ.get("BLENDER") or str(LINUX_BLENDER)
+    if not Path(path).is_file():
+        pytest.skip(f"no Blender at {path}: run tools/install-blender.sh or set BLENDER")
+    return path
+
+
+def run_blender(*args, env=None):
+    """Run Blender in the background and return its output."""
+    cmd = [blender_binary(), "-b", "--python-exit-code", "1", *map(str, args)]
+    proc = subprocess.run(
+        cmd, capture_output=True, text=True, errors="replace", timeout=BLENDER_TIMEOUT, env=env
+    )
+    assert proc.returncode == 0, proc.stdout[-4000:] + proc.stderr[-4000:]
+    return proc.stdout
+
+
+def printed(output, prefix):
+    """The JSON a Blender script printed after prefix."""
+    line = next(line for line in output.splitlines() if line.startswith(prefix))
+    return json.loads(line[len(prefix) :])
+
+
+def track(clip, out):
+    """Run bin/track on clip and return its report."""
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "bin" / "track"), str(clip), "--out", str(out)],
+        capture_output=True,
+        text=True,
+        timeout=BLENDER_TIMEOUT,
+        env={**os.environ, "BLENDER": blender_binary()},
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return json.loads((out / f"{clip.stem}.json").read_text())
+
+
+@pytest.fixture(scope="session")
+def clips(tmp_path_factory):
+    """The synthetic clips, rendered once per test run."""
+    out = tmp_path_factory.mktemp("clips")
+    run_blender("--factory-startup", "-P", ROOT / "tests/blender/render_fixtures.py", "--", out)
+    return out

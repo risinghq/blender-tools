@@ -1,0 +1,24 @@
+name: check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the libraries Blender loads
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libx11-6 libxrender1 libxfixes3 libxi6 libxkbcommon0 libsm6 libice6
+          libxext6 libgl1 libegl1 libgl1-mesa-dri
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/cap/blender
+          key: blender-${{ hashFiles('tools/install-blender.sh') }}
+      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
+      - run: mise run check

@@ -1,0 +1,34 @@
+[tools]
+python = "3.13.18"
+uv = "0.13.9"
+"aqua:oxc-project/oxc/oxfmt" = "0.79.0"
+
+[tasks.blender]
+description = "Install Blender 5.3.0 when it is absent"
+run = "sh tools/install-blender.sh"
+
+[tasks.lint]
+description = "Lint Python and check Python and Markdown formatting"
+run = [
+  "uv run ruff check .",
+  "uv run ruff format --check .",
+  "oxfmt --check '**/*.md'",
+]
+
+[tasks.fix]
+description = "Fix lint findings and format Python and Markdown"
+run = ["uv run ruff check --fix .", "uv run ruff format .", "oxfmt '**/*.md'"]
+
+[tasks.test]
+description = "Run the tests, which render their own clips in Blender"
+depends = ["blender"]
+run = "uv run pytest"
+
+[tasks.build]
+description = "Build the extension zip into dist/"
+depends = ["blender"]
+run = "sh tools/build-extension.sh"
+
+[tasks.check]
+description = "Lint, format check and tests"
+depends = ["lint", "test"]

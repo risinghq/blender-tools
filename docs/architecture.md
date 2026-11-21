@@ -132,9 +132,13 @@ user's preferences or extensions.
 5. Add tests under `tests/`. A test that needs Blender gets it from
    `conftest.blender_binary()`, which skips without one. The rendered clips come
    from the `clips` fixture, the shaking clips from `shutter_clips`, the screen
-   clip from `planar_clip`, the ground clip's path under a known sun and point
+   clips from `planar_clips`, the ground clip's path under a known sun and point
    light from `lit_clips`, and the solved ground and motion clips from `ground`
-   and `motion`.
+   and `motion`. `planar` keeps the screen in view, and `planar_pan` turns away
+   from it and back. `planar_clip` is `planar`. A test of a step after the solve
+   that must give the same numbers on every run gives its clip the solve of the
+   truth's cameras with `tests/blender/truth_solve.py`: the camera solve is not
+   repeatable (see Solving).
 
 ## Plates
 
@@ -253,19 +257,44 @@ panel's Planar Track button both call `planar.planar_track` and then
 4. Markers the fit did not use are muted. Blender's own plane track is made from
    the same tracks. Its solver fits each frame to the frame before, so its error
    adds up along the clip. Its path is kept only when it stays within
-   `drift_limit` of the fit on every frame; otherwise the fit's path is written
-   into its markers. Markers on failed frames are muted.
+   `drift_limit` of the fit on every frame; otherwise the fit's path is used.
 5. With a solved camera, the features are triangulated and a plane is fitted to
    them with `plane.fit_surface`. Each corner is where its rays meet that plane,
-   the median over the tracked frames. A mesh with the insert on an emission
-   material goes there, parented like the camera.
+   the median over the tracked frames.
+   [`quad3d.refine`](../tracksolve/quad3d.py) then tilts and moves the plane and
+   moves the corners on it, by least squares, until they land through the solved
+   cameras on the path's corners. The cameras stay as the solve put them. A
+   frame farther than the median and 3 robust deviations of the others is left
+   out of the fit and disagrees, when that is more than `max_corner_noise`: the
+   2D track's own corners may be off by that much. A frame farther than
+   `agree_limit` disagrees too, but stays in the fit. Refitted to fewer frames,
+   the plane can turn away from the rest, and each refit would leave out more.
+6. `quad3d.projected` puts the plane's corners on every solved frame, through
+   the camera and the clip's lens distortion. A corner far out of the frame has
+   no place under the distortion model, which folds far points back into the
+   frame. So when a corner is out of the frame, the corners are those of the
+   homography whose affine fit from undistorted to distorted pixels holds over
+   the part of the quad in view. Plane Track Deform then draws that part in
+   place, and the frame's edge cuts the rest.
+7. A frame keeps the path's corners unless it disagrees; then, and on frames the
+   path lost, it takes the plane's. When more than half the path's frames
+   disagree, the plane fills no frame. The corners are written into the plane
+   track's markers, and markers on frames with no corners are muted. A mesh with
+   the insert on an emission material goes on the plane, parented like the
+   camera.
 
 [`insert`](../tracksolve/insert.py) loads the image and builds the
 `Planar inserts` compositor group: the clip at render size, then a Plane Track
-Deform and an Alpha Over for each stored planar track. The Alpha Over factor is
-keyed to 0 on that track's failed frames: a muted plane marker does not stop
-Plane Track Deform from drawing. The scene keeps a summary of each planar track
-under `tracksolve_planar`, which the panel shows and the group is rebuilt from.
+Deform, a Scale to the render size and an Alpha Over for each stored planar
+track. Plane Track Deform draws at the clip's full size, so without the Scale a
+render below 100% would draw the insert too large and away from its place. The
+Alpha Over factor is keyed to 0 on that track's failed frames: a muted plane
+marker does not stop Plane Track Deform from drawing. The scene keeps a summary
+of each planar track under `tracksolve_planar`, which the panel shows and the
+group is rebuilt from. [`sheet.clip_render`](../blender_tools/sheet.py) runs the
+compositor on the CPU. In Blender 5.3 the GPU compositor leaves most of the
+first frame of this group black: the first frame of the preview video, and the
+first frame of a test render.
 
 ## Surface and scale
 

@@ -21,11 +21,25 @@ gets a `clip-planar` folder beside it, with `clip-planar.blend` in it.
 - `clip-planar.mp4` is the clip with the image in place, at half resolution.
 
 The `.blend` gets a node group, `Planar inserts`, that lays the image of each
-planar track over the clip. A frame fails the track when fewer than 4 features
-held, or when they crowd into too small a part of the quad to place its corners
-within 1.5 px. The group hides the image there, and the report names those
-frames. When the clip has a solved camera, a mesh plane with the image also sits
-where the flat thing is in 3D.
+planar track over the clip. The 2D track loses a frame when fewer than 4
+features held, or when they crowd into too small a part of the quad to place its
+corners within 1.5 px.
+
+When the clip has a solved camera, the flat thing is also placed in 3D, and a
+mesh plane with the image sits there. Its corners, seen through the solved
+camera, fill every frame the 2D track lost, including frames where the flat
+thing is partly or wholly out of view: the frame's edge cuts the image. They
+also replace the 2D track's corners on a frame where the two are farther apart
+than `agree_limit`, 3 px at 1080 lines. They replace them too where the two are
+farther apart than the spread over the other frames allows, when that is more
+than `max_corner_noise`. The report marks each frame `tracked` or `solved`. When
+the 2D track is that far from the plane on more than half its frames, the plane
+fills no frame, and the report says so.
+
+A frame with no corners fails: the group hides the image there, and the report
+names those frames. Without a solved camera these are the frames the 2D track
+lost. With one, they are the frames the camera is not solved on, or where part
+of the quad is behind the camera.
 
 A command that cannot run says why, exits with status 2 and leaves the `.blend`
 as it was.

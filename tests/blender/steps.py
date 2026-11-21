@@ -8,7 +8,8 @@ with, for each step, its result or the message it refused with. The
 scene camera's world matrix on every frame, and "detach" stops the scene
 camera following the solve, "unsolved_click" moves the stored clicked
 scale to a frame the solve has no camera for, "tilt" turns the stored
-surface about its X axis, and "save" writes a copy beside the file.
+surface about its X axis, "footage" points the clip at other images of
+the same shot, and "save" writes a copy beside the file.
 "gravity" sets the scene's gravity, "place" takes a dropped body out of
 the simulation and stands it on the surface at a point, "render" writes
 frames of the composite, with objects hidden from it, and "lowest" gives
@@ -117,6 +118,13 @@ def rect(scene, clip, clicks, size):
     height = clip.size[1]
     clicks = {int(f): [(x, height - y) for x, y in c] for f, c in clicks.items()}
     return rectangle_surface(scene, clip, clicks, size)
+
+
+def footage(scene, clip, path):
+    """Point the clip at the image sequence whose first image is path: the
+    same camera path rendered another way."""
+    clip.filepath = str(path)
+    return clip.filepath
 
 
 def save(scene, clip, name):
@@ -286,6 +294,7 @@ STEPS = {
     "unsolved_click": unsolved_click,
     "tilt": tilt,
     "rect": rect,
+    "footage": footage,
     "save": save,
     "state": state,
     "cameras": cameras,

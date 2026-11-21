@@ -2,7 +2,7 @@
 
 Run as a module: runner.run_local(blender, module="blender_tools.fixtures",
 args=[OUT_DIR, SET]), or bin/blender on this file with -- OUT_DIR SET. SET
-is "solve", the default, "shutter" or "planar".
+is "solve", the default, "shutter", "planar" or "lit".
 
 The solve set writes OUT_DIR/motion/, OUT_DIR/rotate/ and OUT_DIR/ground/,
 each holding
@@ -30,6 +30,13 @@ screen in view. Its truth.json holds the camera on each frame, the screen's
 size and its corners in the world, and its corners on each frame in image
 pixels from the top left corner: top left, top right, bottom right, bottom
 left.
+
+The lit set renders the ground scene with Cycles along the ground
+camera's path, with a grey card on the ground, under a known light and a
+black world: OUT_DIR/lit_sun/ under a sun and OUT_DIR/lit_point/ under a
+point light. Each truth.json holds the camera on each frame, the boxes,
+the light (its kind, its direction toward the light or its position, its
+size, colour and strength) and the card's centre, side and albedo.
 """
 
 import json
@@ -65,6 +72,24 @@ SCREEN_CENTRE = (0.4, 5.0, 1.7)
 SCREEN_TURN = 25.0
 POLE = (0.1, 3.3, 1.5)
 POLE_SIZE = (0.08, 0.08, 3.0)
+CARD = {"centre": [0.0, 2.6], "side": 0.4, "albedo": 0.5}
+LIGHTS = {
+    "sun": {
+        "kind": "sun",
+        "direction": [-0.55, -0.25, 0.8],
+        "angle_deg": 2.0,
+        "colour": [1.0, 0.85, 0.7],
+        "strength": 3.0,
+    },
+    "point": {
+        "kind": "point",
+        "position": [-1.6, 1.2, 2.6],
+        "radius": 0.05,
+        "colour": [0.75, 0.85, 1.0],
+        "strength": 400.0,
+    },
+}
+LIT_SAMPLES = 32
 
 
 def texture(name="speckle", seed=7, squares=1200):
@@ -371,7 +396,65 @@ def planar_set(out):
     path.write_text(json.dumps(truth))
 
 
-SETS = {"solve": solve_set, "shutter": shutter_set, "planar": planar_set}
+def grey_card():
+    """A diffuse square of CARD's albedo lying on the ground."""
+    mat = bpy.data.materials.new("card")
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    diffuse = nodes.new("ShaderNodeBsdfDiffuse")
+    diffuse.inputs["Color"].default_value = (*[CARD["albedo"]] * 3, 1.0)
+    out = nodes.new("ShaderNodeOutputMaterial")
+    mat.node_tree.links.new(diffuse.outputs["BSDF"], out.inputs["Surface"])
+    x, y = CARD["centre"]
+    add(bpy.ops.mesh.primitive_plane_add, mat, size=CARD["side"], location=(x, y, 0.001))
+
+
+def key_light(light):
+    """The light the lit set renders under, made from its truth."""
+    colour = light["colour"]
+    if light["kind"] == "sun":
+        data = bpy.data.lights.new("key", "SUN")
+        data.angle = math.radians(light["angle_deg"])
+    else:
+        data = bpy.data.lights.new("key", "POINT")
+        data.shadow_soft_size = light["radius"]
+    data.color = colour
+    data.energy = light["strength"]
+    obj = bpy.data.objects.new("key", data)
+    bpy.context.scene.collection.objects.link(obj)
+    if light["kind"] == "sun":
+        toward = Vector(light["direction"]).normalized()
+        obj.rotation_euler = (-toward).to_track_quat("-Z", "Y").to_euler()
+    else:
+        obj.location = light["position"]
+    return obj
+
+
+def lit_set(out):
+    build_scene()
+    build_ground()
+    grey_card()
+    scene = bpy.context.scene
+    scene.world = bpy.data.worlds.new("black")
+    scene.world.node_tree.nodes["Background"].inputs["Color"].default_value = (0, 0, 0, 1)
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = LIT_SAMPLES
+    scene.cycles.seed = 0
+    scene.cycles.use_denoising = False
+    scene.view_settings.view_transform = "Standard"
+    boxes = [{"centre": [x, y], "size": size, "turn_deg": 25 * x} for x, y, size in GROUND_BOXES]
+    for name, light in LIGHTS.items():
+        obj = key_light(light)
+        direction = light.get("direction")
+        if direction:
+            norm = math.hypot(*direction)
+            light = {**light, "direction": [v / norm for v in direction]}
+        render(out, f"lit_{name}", survey, boxes=boxes, light=light, card=CARD)
+        bpy.data.objects.remove(obj)
+
+
+SETS = {"solve": solve_set, "shutter": shutter_set, "planar": planar_set, "lit": lit_set}
 
 
 def main():

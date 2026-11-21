@@ -9,7 +9,8 @@ Densify is enabled without pressing it, then presses Click 2 Points on two
 of the surface's markers, Click 4 Corners on four of them as a 1 x 0.5 m
 rectangle, Set Scale on two of the surface's tracks, Set Proxies with the
 first wall kept, Add Holdout over three of those corners at a typed height,
-Drop Cubes, and Planar Track on a quad of the ground in the first frame. Prints
+Click Shadow Pair on the holdout's top and a point on the surface in front
+of it, Drop Cubes, and Planar Track on a quad of the ground in the first frame. Prints
 "EXTRESULT " and the results of the operators, "EXTREPORT " and the
 tracking report stored on the scene, and "EXTSTEPS " and JSON of what the
 later steps stored.
@@ -19,6 +20,8 @@ import json
 import sys
 
 import bpy
+from bpy_extras.object_utils import world_to_camera_view
+from mathutils import Vector
 
 GROUND_QUAD = (160, 270, 480, 270, 520, 340, 120, 340)
 
@@ -33,6 +36,27 @@ area.type = "CLIP_EDITOR"
 area.spaces.active.clip = clip
 region = next(r for r in area.regions if r.type == "WINDOW")
 scene = bpy.context.scene
+
+
+def shown(point):
+    """point as the scene camera sees it on the current frame, in pixels
+    from the bottom left."""
+    u, v, _ = world_to_camera_view(scene, scene.camera, Vector(point))
+    return (u * clip.size[0], v * clip.size[1])
+
+
+def shadow_pair(name):
+    """The middle of holdout name's top face, and the point on the surface
+    in front of it, toward the camera, by half its height."""
+    obj = bpy.data.objects[name]
+    corners = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    height = max(c.z for c in corners)
+    top = sum((c for c in corners if c.z > height - 1e-6), Vector()) / 4
+    toward = scene.camera.matrix_world.translation - top
+    toward.z = 0
+    cast = top + toward.normalized() * height / 2
+    cast.z = 0
+    return [{"name": str(i), "co": shown(p)} for i, p in enumerate((top, cast))]
 
 
 def select(names):
@@ -83,6 +107,11 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     results["set_proxies"] = sorted(bpy.ops.tracksolve.set_proxies())
     scene.tracksolve.holdout_height = 0.3
     results["add_holdout"] = sorted(bpy.ops.tracksolve.add_holdout(frame=frame, points=corners[:3]))
+    scene.frame_set(frame)
+    pair = shadow_pair("Holdout 1")
+    results["click_shadow_pair"] = sorted(
+        bpy.ops.tracksolve.click_shadow_pair(frame=frame, points=pair)
+    )
     scene.tracksolve.drop_count = 3
     results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())
     scene.tracksolve.planar_corners = GROUND_QUAD
@@ -95,7 +124,7 @@ print(
     + json.dumps(
         {
             key: json.loads(scene[f"tracksolve_{key}"])
-            for key in ("surface", "scale", "proxies", "holdouts", "drop", "planar")
+            for key in ("surface", "scale", "proxies", "holdouts", "light", "drop", "planar")
         }
     )
 )

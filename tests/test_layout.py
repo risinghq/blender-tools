@@ -1,42 +1,25 @@
 import json
-import math
 from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import REFUSED, copy, done, measure, oriented, shell, steps
-
-from blender_tools.lens import Lens
+from conftest import (
+    REFUSED,
+    copy,
+    done,
+    measure,
+    oriented,
+    shell,
+    steps,
+    true_box,
+    true_pixels,
+)
 
 BOX = 2
 HOLDOUT_FRAME = 1
 TOP_FRAME = 60
 CUBE = 0.3
 CHANGED = 0.02
-SIZE = (640, 360)
-
-
-def true_box(truth, index):
-    """The fixture's box: its centre, its side, and its 8 corners, bottom
-    first, counter-clockwise from above."""
-    box = truth["boxes"][index]
-    (x, y), size = box["centre"], box["size"]
-    turn = math.radians(box["turn_deg"])
-    c, s = math.cos(turn), math.sin(turn)
-    half = size / 2
-    square = [(-half, -half), (half, -half), (half, half), (-half, half)]
-    flat = [(x + c * u - s * v, y + s * u + c * v) for u, v in square]
-    corners = np.array([(px, py, z) for z in (0.0, size) for px, py in flat])
-    return np.array([x, y, half]), size, corners
-
-
-def true_pixels(truth, frame, points):
-    """points as the true camera sees them on frame, from the top left."""
-    focal = truth["lens"] / truth["sensor"] * SIZE[0]
-    lens = Lens("POLYNOMIAL", focal, (SIZE[0] / 2, SIZE[1] / 2), SIZE)
-    pixels, depth = lens.project(np.array(truth["frames"][str(frame)]), np.asarray(points))
-    assert (depth > 0).all()
-    return [[float(x), SIZE[1] - float(y)] for x, y in pixels]
 
 
 def in_camera(matrix, point):

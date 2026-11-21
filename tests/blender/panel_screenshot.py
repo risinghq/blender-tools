@@ -3,7 +3,8 @@
 bin/blender tests/blender/panel_screenshot.py --window --user [--windows]
     --send CLIP [--send TRUTH_JSON] --out DIR
     [-- [--densify] [--preset KEY --frame F --points X,Y X,Y [--corners X,Y X,Y]]
-        [--cube-size METRES]]
+        [--rect KEY --rect-at F X,Y X,Y X,Y X,Y ...] [--cube-size METRES]
+        [--camera-frames F ...]]
 
 CLIP is a frame, a movie or a plate folder bin/ingest wrote; a plate opens
 with Open Plate. --user starts Blender with the user's extensions, so the
@@ -12,12 +13,15 @@ opens the clip in a Movie Clip Editor over the whole window and presses
 Track and Solve, then Find Surface, Set Surface, Densify with --densify,
 the scale button and Drop Cubes, stopping at the first that does not
 finish. With --preset the scale is Click 2 Points, given the points and the
-sheet's other corners in pixels from the top left of frame F. Otherwise it
+sheet's other corners in pixels from the top left of frame F. With --rect
+it is Click 4 Corners of the rectangle preset KEY, once for each
+--rect-at, a frame and the corners in pixels from its top left. Otherwise it
 is Set Scale on the two tracks nearest the markers in TRUTH_JSON, the
 ground clip's truth, and their true distance; without it, the first and
 last found tracks at 1 m. Writes panel.png of the editor with its panel,
-camera.png of the 3D view through the camera on the last frame, and
-steps.json with each button's result and what the steps stored.
+camera.png of the 3D view through the camera on the last frame, or
+camera-F.png on each of --camera-frames, and steps.json with each
+button's result and what the steps stored.
 """
 
 import argparse
@@ -76,11 +80,30 @@ def options():
     parser.add_argument("--frame", type=int, default=1)
     parser.add_argument("--points", type=point, nargs=2, default=[])
     parser.add_argument("--corners", type=point, nargs=2, default=[])
+    parser.add_argument("--rect")
+    parser.add_argument("--rect-at", nargs=5, action="append", default=[])
     parser.add_argument("--cube-size", type=float, default=DROP_SIZE)
+    parser.add_argument("--camera-frames", type=int, nargs="+", default=[])
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
 
 
+def press_rect(clip, scene, o):
+    scene.tracksolve.click_shape = "rectangle"
+    scene.tracksolve.rect_preset = o.rect
+    height = clip.size[1]
+    result = []
+    for frame, *corners in o.rect_at:
+        pixels = [tuple(float(v) for v in c.split(",")) for c in corners]
+        points = [{"name": str(i), "co": (x, height - y)} for i, (x, y) in enumerate(pixels)]
+        result = sorted(bpy.ops.tracksolve.click_scale(frame=int(frame), points=points))
+        if result != ["FINISHED"]:
+            break
+    return result
+
+
 def press_scale(clip, scene, found, truth_path, o):
+    if o.rect:
+        return press_rect(clip, scene, o)
     if o.preset:
         scene.tracksolve.scale_preset = o.preset
         scene.tracksolve.sheet_check = bool(o.corners)
@@ -137,7 +160,8 @@ def press_buttons(clip_path, truth_path, o):
 def proof():
     sent = session.sent()
     out = session.out_dir()
-    results = press_buttons(sent[0], sent[1] if len(sent) > 1 else None, options())
+    o = options()
+    results = press_buttons(sent[0], sent[1] if len(sent) > 1 else None, o)
     scene = bpy.context.scene
     stored = {
         key: json.loads(scene[f"tracksolve_{key}"])
@@ -153,18 +177,20 @@ def proof():
     scroll_to_end(area, "TOOLS")
     yield 1.0
     screenshot(out / "panel.png")
-    scene.frame_set(scene.frame_end)
     window, area, region = biggest_area("VIEW_3D")
     space = area.spaces.active
     space.shading.type = "SOLID"
     space.shading.color_type = "MATERIAL"
     space.overlay.show_overlays = True
     space.region_3d.view_perspective = "CAMERA"
-    with bpy.context.temp_override(window=window, area=area, region=region):
-        bpy.ops.view3d.view_center_camera()
-    area.tag_redraw()
-    yield 2.0
-    screenshot(out / "camera.png")
+    shots = {f: f"camera-{f}.png" for f in o.camera_frames} or {scene.frame_end: "camera.png"}
+    for frame, name in shots.items():
+        scene.frame_set(frame)
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            bpy.ops.view3d.view_center_camera()
+        area.tag_redraw()
+        yield 2.0
+        screenshot(out / name)
 
 
 session.steps(proof())

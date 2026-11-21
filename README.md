@@ -46,10 +46,12 @@ bin/install             # this host's Blender
 bin/install --windows   # the Windows Blender, from WSL
 ```
 
-`mise run install` runs `bin/install`. The command adds the repository to
-Blender once, as `blender-tools`, and then installs each extension that is
-missing or older. An extension already at the built version is left alone. The
-Windows Blender reads the repository from a copy in its own temp folder,
+`mise run install-extensions` builds, then runs `bin/install`. The task is not
+named `install`, because tools that prepare a checkout run `mise run install` to
+install its dependencies. The command adds the repository to Blender once, as
+`blender-tools`, and then installs each extension that is missing or older. An
+extension already at the built version is left alone. The Windows Blender reads
+the repository from a copy in its own temp folder,
 `%LOCALAPPDATA%\Temp\blender-tools\repository`. An extension with the same id
 installed another way, such as an earlier Install from Disk, is removed first.
 `--user DIR` installs into a separate Blender user folder.

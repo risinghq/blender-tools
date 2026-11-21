@@ -8,7 +8,7 @@ from pathlib import Path
 from blender_tools import job as jobs
 from blender_tools.runner import binary, host_path
 
-from .lengths import PRESETS
+from .lengths import PRESETS, RECTANGLES
 
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
 PREVIEW_DEFAULTS = {"samples": 16, "percentage": 50}
@@ -17,7 +17,8 @@ PREVIEW_DEFAULTS = {"samples": 16, "percentage": 50}
 def _surface(parser):
     parser.description = (
         "Fit the surface to the tracks named, or to the plane found among "
-        "the solved points, and orient the scene on it."
+        "the solved points, and orient the scene on it. With --rect, then fit "
+        "its plane and the scale to a rectangle of known size clicked on it."
     )
     parser.add_argument("tracks", nargs="*", help="3 or more track names on the surface")
     parser.add_argument(
@@ -33,6 +34,46 @@ def _surface(parser):
         action="store_true",
         help="then track more features inside the surface and add those on its plane",
     )
+    parser.add_argument(
+        "--rect",
+        action="store_true",
+        help="last, fit the plane and the scale to a rectangle of known size on the surface",
+    )
+    parser.add_argument(
+        "--frame",
+        dest="frames",
+        type=int,
+        action="append",
+        help="with --rect, a frame the corners are clicked on; repeat with --corners",
+    )
+    parser.add_argument(
+        "--corners",
+        nargs=4,
+        type=_point,
+        action="append",
+        metavar="X,Y",
+        help="with --rect, the rectangle's 4 corners in pixels from the frame's top left, "
+        "in order around it",
+    )
+    parser.add_argument("--preset", choices=list(RECTANGLES), help="with --rect, its size")
+    parser.add_argument(
+        "--size", type=_point, metavar="W,H", help="with --rect, its sides in metres"
+    )
+
+
+def _rect_error(args):
+    frames, corners = args["frames"] or [], args["corners"] or []
+    if not args["rect"]:
+        if frames or corners or args["preset"] or args["size"]:
+            return "--frame, --corners, --preset and --size go with --rect"
+        return None
+    if not frames or len(frames) != len(corners):
+        return "with --rect, pass --frame and --corners once for each frame"
+    if len(set(frames)) != len(frames):
+        return "with --rect, pass each --frame once"
+    if (args["preset"] is None) == (args["size"] is None):
+        return "with --rect, pass --preset or --size"
+    return None
 
 
 def _point(text):
@@ -139,10 +180,13 @@ def arguments(name, argv):
     if name == "surface":
         if args["tracks"] and args["find"]:
             parser.error("name 3 or more tracks, or pass --find")
-        if not (args["tracks"] or args["find"] or args["densify"]):
-            parser.error("name 3 or more tracks, or pass --find or --densify")
+        if not (args["tracks"] or args["find"] or args["densify"] or args["rect"]):
+            parser.error("name 3 or more tracks, or pass --find, --densify or --rect")
         if args["pick"] is not None and not args["find"]:
             parser.error("--pick picks from the planes --find ranks")
+        error = _rect_error(args)
+        if error:
+            parser.error(error)
     if name == "scale":
         error = _scale_error(args)
         if error:

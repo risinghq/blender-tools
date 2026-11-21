@@ -48,13 +48,19 @@ def surface_lines(surface):
         f"Camera height: first {_n(h['first'])}, last {_n(h['last'])} {unit}",
         f"Lowest {_n(h['min'])} (frame {h['min_frame']}), "
         f"highest {_n(h['max'])} (frame {h['max_frame']}) {unit}",
+        *(f"Warning: {w}" for w in surface["floor_check"]["warnings"]),
     ]
 
 
 def scale_lines(scale):
     length = _n(scale["length_m"])
+    known = scale.get("known_rectangle")
     if scale["tracks"]:
         metric = f"{scale['tracks'][0]} to {scale['tracks'][1]} is {length} m"
+    elif known:
+        width, height = known["size_m"]
+        frames = ", ".join(known["clicks"])
+        metric = f"the rectangle clicked on frame {frames} is {_n(width)} x {_n(height)} m"
     else:
         metric = f"the 2 points clicked on frame {scale['frame']} are {length} m apart"
     lines = [
@@ -67,6 +73,17 @@ def scale_lines(scale):
             f"Sheet sides: long {_n(check['long_m'])} m ({check['long_error']:+.1%}), "
             f"short {_n(check['short_m'])} m ({check['short_error']:+.1%})"
         )
+    if known:
+        lines.append(
+            f"Rectangle fit: {known['reprojection_px']:.2g} px RMS, the plane turned "
+            f"{known['tilt_change_deg']:.2g} deg"
+        )
+        for frame, row in known["frames"].items():
+            sides = ", ".join(f"{e:+.1%}" for e in row["side_errors"])
+            lines.append(
+                f"Frame {frame}: sides {sides}, corners within "
+                f"{row['worst_angle_error_deg']:.2g} deg of square"
+            )
     return lines
 
 

@@ -15,6 +15,7 @@ from . import planar as planars
 from .densify import densify
 from .drop import drop_cubes
 from .editor import save_blend
+from .lengths import RECTANGLES
 from .pipeline import track_clip
 from .render import preview
 from .scene import FOUND_KEY, SURFACE_KEY, load_clip, match_scene, stored
@@ -28,7 +29,7 @@ from .summary import (
     scale_lines,
     surface_lines,
 )
-from .surface import clicked_scale, find_surface, set_scale, set_surface
+from .surface import clicked_scale, find_surface, rectangle_surface, set_scale, set_surface
 
 
 def _solved():
@@ -56,7 +57,8 @@ def surface(job):
     scene, clip = _solved()
     names = job["tracks"]
     ranked = None
-    if job["find"]:
+    find = job["find"] or not (names or stored(scene, SURFACE_KEY))
+    if find:
         pick = job.get("pick")
         names = find_surface(scene, clip, None if pick is None else pick - 1)
         ranked = stored(scene, FOUND_KEY)
@@ -67,10 +69,28 @@ def surface(job):
     if job.get("densify"):
         densified, report = densify(scene, clip, log=say)
         say(densify_lines(densified))
+    scale_report = None
+    if job.get("rect"):
+        preset = job.get("preset")
+        size = RECTANGLES[preset][1:] if preset else job["size"]
+        clicks = {
+            frame: _bottom_left(clip, corners)
+            for frame, corners in zip(job["frames"], job["corners"], strict=True)
+        }
+        done = rectangle_surface(scene, clip, clicks, size, preset)
+        report, scale_report = done["surface"], done["scale"]
+        for line in scale_lines(scale_report):
+            say(line)
     for line in surface_lines(report):
         say(line)
     save_blend(bpy.data.filepath)
-    return {**report, "found": job["find"], "ranked": ranked, "densify": densified}
+    return {
+        **report,
+        "found": find,
+        "ranked": ranked,
+        "densify": densified,
+        "scale": scale_report,
+    }
 
 
 def _bottom_left(clip, points):

@@ -13,7 +13,7 @@ from mathutils.geometry import convex_hull_2d
 
 from blender_tools.lens_maps import clip_lens
 
-from . import lengths, plane, rays
+from . import lengths, plane, rays, rectangle
 from .drop import clear_drop
 from .scene import (
     FOUND_KEY,
@@ -37,6 +37,9 @@ from .scene import (
 METRES = "metres"
 SOLVE_UNITS = "solve units"
 PLANE_COLOUR = (0.25, 0.65, 1.0, 0.35)
+BAND = 0.3
+CUT_POINTS = 3
+CUT_SHARE = 0.05
 
 
 def units(scene):
@@ -221,6 +224,14 @@ def set_surface(scene, clip, names):
     before = stored(scene, SURFACE_KEY)
     store(scene, SURFACE_KEY, {"measured": measured})
     scale = stored(scene, SCALE_KEY)
+    known = (scale or {}).get("known_rectangle")
+    if known:
+        try:
+            done = rectangle_surface(scene, clip, known["clicks"], known["size_m"], known["preset"])
+        except ValueError as e:
+            store(scene, SURFACE_KEY, before)
+            raise ValueError(f"{e}: the rectangle's scale needs a surface it fits on") from e
+        return done["surface"]
     if scale and "pixels" in scale:
         try:
             scale = _clicked(
@@ -238,6 +249,110 @@ def set_surface(scene, clip, names):
         store(scene, SCALE_KEY, scale)
     clear_drop(scene)
     return orient(scene, clip)["surface"]
+
+
+def rectangle_refusal(scene, clip, clicks, size):
+    """Why the rectangle fit cannot run, or None. clicks None checks all
+    but the clicks, before they are made."""
+    reason = camera_refusal(scene, clip)
+    if reason:
+        return reason
+    if not stored(scene, SURFACE_KEY):
+        return "Set the surface first: the rectangle's fit starts from its plane"
+    if clicks is not None and not clicks:
+        return "Click the rectangle's 4 corners on 1 frame or more"
+    if len(size) != 2 or min(size) <= 0:
+        return "Enter the rectangle's 2 sides in metres, above 0"
+    cameras = reconstructed_cameras(clip)
+    for frame, pixels in (clicks or {}).items():
+        if frame not in cameras:
+            return f"frame {frame} has no solved camera"
+        if len(pixels) != 4:
+            return f"Click the rectangle's 4 corners on frame {frame} ({len(pixels)} given)"
+    return None
+
+
+def rectangle_clicks(scene, frame, pixels, size):
+    """The corners a rectangle fit takes when pixels are clicked on frame:
+    those, and the stored rectangle's on its other frames when it has the
+    same sides, so clicking one frame after another adds views."""
+    known = (stored(scene, SCALE_KEY) or {}).get("known_rectangle")
+    clicks = {}
+    if known and sorted(known["size_m"]) == sorted(float(v) for v in size):
+        clicks = {int(f): c for f, c in known["clicks"].items()}
+    clicks[int(frame)] = [list(p) for p in pixels]
+    return dict(sorted(clicks.items()))
+
+
+def rectangle_surface(scene, clip, clicks, size, preset=None):
+    """Fit the surface's plane and the scale together to a rectangle of
+    size (width, height) metres lying on it, and orient the scene on them.
+
+    clicks maps a frame to the rectangle's 4 corners on it in pixels, origin
+    bottom left, in order around it. The fit starts from the set surface;
+    its points stay the surface's points and are measured against the new
+    plane. Refuses with ValueError and changes nothing when a step cannot
+    run.
+    """
+    clicks = {int(f): [tuple(map(float, p)) for p in c] for f, c in clicks.items()}
+    size = tuple(float(v) for v in size)
+    reason = rectangle_refusal(scene, clip, clicks, size)
+    if reason:
+        raise ValueError(reason)
+    before = stored(scene, SURFACE_KEY)["measured"]
+    centroid, axes = surface_axes(before)
+    cameras = reconstructed_cameras(clip)
+    fit = rectangle.fit_rectangle(cameras, clip_lens(clip), clicks, size, (centroid, axes[2]))
+    long = 0 if fit["size_m"][0] >= fit["size_m"][1] else 1
+    first = cameras[min(cameras)]
+    matrix = plane.surface_matrix(
+        fit["centre"],
+        [fit["axes"][long], fit["axes"][1 - long], fit["axes"][2]],
+        [m[:3, 3] for m in cameras.values()],
+        first[:3, 0],
+    )
+    names = before["used"] + before["rejected"]
+    points = _points(scene, clip, names) if names else np.zeros((0, 3))
+    used = _points(scene, clip, before["used"]) if before["used"] else np.zeros((0, 3))
+    distance = plane.residuals(used, fit["centre"], fit["axes"][2]) if len(used) else np.zeros(1)
+    flat = plane.transform(matrix, np.r_[points, fit["corners"]])[:, :2]
+    tilt = np.degrees(np.arccos(np.clip(abs(axes[2] @ fit["axes"][2]), -1, 1)))
+    known = {
+        "preset": preset,
+        "size_m": list(size),
+        "clicks": {str(f): [list(p) for p in c] for f, c in clicks.items()},
+        "reprojection_px": round(fit["reprojection_px"], 3),
+        "tilt_change_deg": round(float(tilt), 3),
+        "frames": {str(f): check for f, check in fit["frames"].items()},
+    }
+    measured = {
+        "used": list(before["used"]),
+        "rejected": list(before["rejected"]),
+        "matrix": matrix.tolist(),
+        "rectangle": list(plane.plane_rectangle(flat)),
+        "outline": flat[convex_hull_2d(flat.tolist())].tolist(),
+        "rms": float(np.sqrt(np.mean(distance**2))),
+        "worst": float(np.abs(distance).max()),
+        "known_rectangle": known,
+    }
+    metres = fit["metres_per_unit"]
+    clear_drop(scene)
+    store(scene, SURFACE_KEY, {"measured": measured})
+    store(
+        scene,
+        SCALE_KEY,
+        {
+            "tracks": [],
+            "frame": min(clicks),
+            "preset": preset,
+            "length_m": size[0],
+            "solve_distance": size[0] / metres,
+            "factor": metres,
+            "units": METRES,
+            "known_rectangle": known,
+        },
+    )
+    return orient(scene, clip)
 
 
 def set_scale(scene, clip, names, length):
@@ -415,6 +530,66 @@ def _height_summary(frames, values):
     }
 
 
+def floor_check(scene, clip, measured, heights):
+    """Whether the surface is a plausible floor under a handheld camera:
+    every camera above it, held near level against it, and no band of the
+    solved points over its outline split by it, well above and well below.
+
+    A point is well off the plane BAND times the median camera height from
+    it. The plane cuts a band when at least CUT_POINTS of the points over
+    its outline, and CUT_SHARE of them, sit well below it, where a floor
+    has nothing. Returns the numbers measured, the names of the checks
+    that failed and a sentence for each.
+    """
+    matrix = np.array(measured["matrix"])
+    solved = solved_points(scene, clip)
+    points = plane.transform(matrix, np.array(list(solved.values())).reshape(-1, 3))
+    outline = np.array(measured["outline"])
+    over = plane.within(points[:, :2], outline) if len(points) and len(outline) >= 3 else []
+    over = np.asarray(over, bool)
+    cameras = np.array(list(reconstructed_cameras(clip).values()))
+    rights = cameras[:, :3, 0] / np.linalg.norm(cameras[:, :3, 0], axis=1)[:, None]
+    ups = cameras[:, :3, 1] / np.linalg.norm(cameras[:, :3, 1], axis=1)[:, None]
+    _, tilt, roll = plane.facing(matrix[2, :3], rights, ups)
+    factor = (stored(scene, SCALE_KEY) or {}).get("factor", 1.0)
+    band = BAND * float(np.median(heights)) / factor
+    z = points[over, 2] if len(over) else np.zeros(0)
+    below, above = int((z < -band).sum()), int((z > band).sum())
+    check = {
+        "band": round(band * factor, 6),
+        "points_over": int(len(z)),
+        "points_below": below,
+        "points_above": above,
+        "tilt_deg": round(tilt, 2),
+        "roll_deg": round(roll, 2),
+        "flags": [],
+        "warnings": [],
+    }
+    if min(heights) <= 0:
+        check["flags"].append("camera_below")
+        check["warnings"].append(
+            f"the camera is at or below the surface on {sum(h <= 0 for h in heights)} frames"
+        )
+    if roll > plane.LEVEL_DEG:
+        check["flags"].append("rolled")
+        check["warnings"].append(
+            f"the camera's horizontal axis leans {roll:.0f} deg against the surface on average, "
+            "where a handheld camera stays near level: the plane may be tilted"
+        )
+    if below >= CUT_POINTS and below >= CUT_SHARE * len(z):
+        check["flags"].append("cuts_through")
+        check["warnings"].append(
+            f"{below} of the {len(z)} solved points over the surface sit more than "
+            f"{_unit_text(scene, band * factor)} below it and {above} above it: the plane "
+            "cuts through the scene instead of lying on its floor"
+        )
+    return check
+
+
+def _unit_text(scene, value):
+    return f"{value:.3g} m" if units(scene) == METRES else f"{value:.3g} solve units"
+
+
 def _surface_report(scene, cam, clip, measured):
     scale = stored(scene, SCALE_KEY)
     factor = scale["factor"] if scale else 1.0
@@ -423,6 +598,7 @@ def _surface_report(scene, cam, clip, measured):
     heights = [round(float(matrices[f][2, 3]), 6) for f in frames]
     rectangle = [round(v * factor, 6) for v in measured["rectangle"]]
     return {
+        "floor_check": floor_check(scene, clip, measured, heights),
         "units": units(scene),
         "points": {"used": len(measured["used"]), "rejected": len(measured["rejected"])},
         "tracks": {"used": measured["used"], "rejected": measured["rejected"]},
@@ -439,6 +615,7 @@ def _surface_report(scene, cam, clip, measured):
             ],
             "outline": [[round(v * factor, 6) for v in p] for p in measured["outline"]],
         },
+        "known_rectangle": measured.get("known_rectangle"),
     }
 
 

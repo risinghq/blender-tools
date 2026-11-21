@@ -2,12 +2,15 @@
 
 uv run python tools/build.py [--out DIR]
 
-The version is 1.<commits>.0, from git, so each commit builds a version
-Blender offers as an update. blender_tools goes into each extension as a
-wheel at that version; each extension's own packages are copied in.
+The version is 1.<commits>.0+<hash>: the commit count from git, so each
+commit builds a version Blender offers as an update, and a hash of the
+files built, so a build of other files is another version even without a
+commit. blender_tools goes into each extension as a wheel at that
+version; each extension's own packages are copied in.
 """
 
 import argparse
+import hashlib
 import shutil
 import subprocess
 import sys
@@ -37,6 +40,27 @@ module-root = ""
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 
+def sources():
+    """The folders whose files go into a build."""
+    folders = [ROOT / SHARED]
+    for addon, packages in ADDONS.items():
+        folders += [ROOT / "extensions" / addon, *(ROOT / p for p in packages)]
+    return folders
+
+
+def content_hash(folders):
+    """The first 10 hex digits of the SHA-256 of every file under folders,
+    path and bytes, in path order, without bytecode."""
+    digest = hashlib.sha256()
+    for folder in folders:
+        for path in sorted(folder.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            digest.update(str(path.relative_to(ROOT)).encode() + b"\0")
+            digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()[:10]
+
+
 def version():
     count = subprocess.run(
         ["git", "rev-list", "--count", "HEAD"],
@@ -45,7 +69,7 @@ def version():
         text=True,
         check=True,
     ).stdout.strip()
-    return f"1.{count}.0"
+    return f"1.{count}.0+{content_hash(sources())}"
 
 
 def wheel(stamp, scratch):

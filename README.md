@@ -40,10 +40,9 @@ Build every extension and an extension repository into `dist/`:
 mise run build
 ```
 
-The build stamps each extension with version `1.N.0`, where N is the number of
-commits on the branch. Each new commit gives a higher version, so Blender sees
-it as an update. `dist/` holds the extension zips, `index.json` and
-`index.html`.
+The build stamps each extension with version `1.N.0+H`, where N is the number of
+commits on the branch and H a hash of the files it packs. A build of changed
+files gets a new version, so Blender sees it as an update.
 
 Install the extensions from that repository, or update them:
 
@@ -52,20 +51,15 @@ bin/install             # this host's Blender
 bin/install --windows   # the Windows Blender, from WSL
 ```
 
-`mise run install-extensions` builds, then runs `bin/install`. The task is not
-named `install`, because tools that prepare a checkout run `mise run install` to
-install its dependencies. The command adds the repository to Blender once, as
-`blender-tools`, and then installs each extension that is missing or older. An
-extension already at the built version is left alone. The Windows Blender reads
+`mise run install-extensions` builds, then runs `bin/install`. The command adds
+the repository to Blender once, as `blender-tools`, and then installs each
+extension that is missing or at another version. A `blender-tools` repository
+whose folder no longer exists is pointed at this `dist/`. One whose folder is
+another checkout is refused, and the message names it. The Windows Blender reads
 the repository from a copy in its own temp folder,
 `%LOCALAPPDATA%\Temp\blender-tools\repository`. An extension with the same id
 installed another way, such as an earlier Install from Disk, is removed first.
 `--user DIR` installs into a separate Blender user folder.
-
-Blender can also add the repository itself. Open Edit > Preferences > Get
-Extensions > Repositories, add a remote repository with the `file://` URL of
-`dist/index.json`, and install from there. Check for Updates then finds each new
-build.
 
 ## Turn footage into a plate
 
@@ -108,15 +102,13 @@ The clip is a video file, the first image of a numbered sequence, or a plate
 folder or its `plate.json`. The outputs of a plate are named after its folder. A
 plate sets the scene's frame rate and the clip's colour space. When its metadata
 gives a focal length, the solve starts from it unless `--set focal_length=` is
-given, and the verdict says whether the solved focal agrees within 10%. That
-tolerance covers a 35 mm equivalent rounded to whole millimetres, about 2%. It
-also covers a focal measured on the sensor's 4:3 frame instead of the 16:9
-video, 9% apart on the diagonal. And it covers the crop of digital
-stabilisation, a few percent. Without a metadata focal the solve starts from 27
-mm. It also tries 18 and 40.5 mm, unless a solve has already reached every frame
-under 0.3 px with no point behind the camera, and keeps the best. The command
-writes four files named after the clip. Without `--out`, they go to a
-`clip-track` folder next to the clip.
+given, and the verdict says whether the solved focal agrees within 10%. Without
+a metadata focal the solve starts from 27 mm. It also tries 18 and 40.5 mm,
+unless a solve has already reached every frame under 0.3 px with no point behind
+the camera. Each start runs twice, and the solve two starts agree on is kept, so
+a second run of the same clip keeps the same solve. The command writes four
+files named after the clip. Without `--out`, they go to a `clip-track` folder
+next to the clip.
 
 - `out/clip.blend` holds the tracks and a camera that follows the solved path
   with the clip as its background.
@@ -142,7 +134,9 @@ To track a plate, press Open Plate in the same panel and choose its
 `plate.json`. The panel then shows the verdict, its reasons and the main numbers
 of the report, with the rolling shutter readout and the focal range, and the
 plate's rate, device and metadata focal for a plate. The scene gets the same
-camera as the `.blend` above. Blender does not save the file for you.
+camera as the `.blend` above. Blender does not save the file for you. On a
+solved clip, Track and Solve asks first, as a new solve replaces the camera,
+surface, scale and cubes.
 
 ## Export the lens
 
@@ -176,9 +170,6 @@ redistort map the footage's.
 The clip must be an image sequence, such as a plate from `bin/ingest`. For a
 video file the command exits with status 2.
 
-[docs/reports.md](docs/reports.md#lens-report) lists what `clip-lens.json`
-holds.
-
 ## Drop cubes on a surface from a shell
 
 Each command takes the `.blend` that `bin/track` wrote and changes it in place.
@@ -188,6 +179,7 @@ It writes a JSON report beside the `.blend`, named after it and the command:
 ```sh
 bin/surface out/clip.blend --find --densify
 bin/scale out/clip.blend --frame 1 --points 1016,742 1795,812 --preset a4-diagonal
+bin/surface out/clip.blend --rect --frame 1 --corners 1016,742 1422,695 1795,812 1339,914 --preset a4
 bin/drop out/clip.blend --count 12 --size 0.06
 bin/preview out/clip.blend
 ```
@@ -196,9 +188,14 @@ bin/preview out/clip.blend
   area and facing. It picks the largest floor, as cubes need ground, or plane N
   with `--pick N`; 3 or more track names fit those tracks instead. The surface
   becomes Z = 0, with +Z toward the camera. `--densify` adds more points on it.
+  The report warns when the plane is no plausible floor under a handheld camera.
 - `bin/scale` makes the scene metric from two tracks and their distance, or two
   points on a frame, `--frame F --points X,Y X,Y` from the top left, and
   `--length` or a [`--preset`](docs/reports.md#scale-report).
+- `bin/surface --rect` fits the plane's tilt and the scale to the four corners,
+  in order, of a rectangle on it: `--preset` `a4`, `letter` or `card`, or
+  `--size W,H` in metres. Repeat `--frame` and `--corners` to add frames. On a
+  clip with no surface, `--rect` and `--densify` find one first.
 - `bin/drop` drops cubes onto the surface from above the frame and bakes their
   fall. Each cube lands where the camera sees it from the first frame until it
   is down. Running it again replaces the earlier cubes. Without a scale it still
@@ -219,7 +216,9 @@ last result.
   tracks; a plane's button selects its tracks. Set Surface needs 3 or more
   selected tracks and shows the fit as a translucent plane. Densify adds more.
 - Scale: pick or type a known length. Set Scale uses 2 selected tracks; Click 2
-  Points takes two clicks on the surface, four with Sheet Check.
+  Points takes two clicks on the surface, four with Sheet Check. Rectangle mode
+  takes the 4 corners of a sheet or card and fits the surface to it as well.
+  Corners clicked on more frames fit together.
 - Drop: set the count, cube size, drop height and seed, and press Drop Cubes.
   This also sets the scene up to render. Render the animation to get the footage
   with the cubes and their shadows.

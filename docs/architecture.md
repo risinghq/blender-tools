@@ -83,9 +83,12 @@ such a run.
 
 `tools/build.py` runs these steps:
 
-1. It reads the version from git: `1.N.0`, where N is
-   `git rev-list --count HEAD`. Each commit raises it, so Blender sees each
-   build as an update. The manifests in the repository have no `version`.
+1. It builds the version `1.N.0+H`. N is `git rev-list --count HEAD`, so each
+   commit raises it and Blender sees the build as an update. H is the first 10
+   hex digits of a SHA-256 over the path and bytes of every file the build
+   reads: `blender_tools`, and each addon's extension folder and packages. A
+   build of changed files without a commit gets another H, so `bin/install`
+   replaces it. The manifests in the repository have no `version`.
 2. It builds the wheel.
 3. For each addon in `ADDONS`, it copies the extension folder, the addon's
    packages and the wheel into a staging folder. It writes `version` and
@@ -96,10 +99,18 @@ such a run.
 
 `bin/install` reads the versions from `dist/index.json`. It asks the target
 Blender for its repositories and their installed versions. It adds the
-repository as module `blender_tools` when that is missing. It removes an
-extension of the same id installed from another repository. Then it removes and
-installs each extension that is older. It does not use Blender's `update`
-command, which syncs every repository, including the online one.
+repository as module `blender_tools` when that is missing. When a repository
+`blender_tools` reads another `file://` path, it points that repository at this
+`dist` if the path is gone, and refuses, naming the path, if the path is there:
+that is another checkout. It removes an extension of the same id installed from
+another repository. Then it removes and installs each extension whose installed
+version differs from the built one. It does not use Blender's `update` command,
+which syncs every repository, including the online one.
+
+The tests give every Blender they start its own user folder through
+`BLENDER_USER_RESOURCES` (the `blender_user` fixture in
+[`tests/conftest.py`](../tests/conftest.py)), so no test reads or changes the
+user's preferences or extensions.
 
 ## Add an addon
 
@@ -138,12 +149,21 @@ reference to the clip from before `track_clip` is then stale.
 
 A seed is a start focal with Blender's own keyframe choice or a candidate
 keyframe pair. A seed's error before refining does not predict where its rounds
-end, so each seed runs its rounds. That costs a full solve per seed, so the
-seeds stop at the first clean round: every frame solved, no point at or behind
-the camera, under `CLEAN_ERROR` (0.3 px) in
-[`tracksolve/solving.py`](../tracksolve/solving.py). Runs of one seed on real
-phone footage vary by about 0.1 px around 0.45 px, so a limit near there would
-stop on chance. Rendered clips reach about 0.2 px from the first seed.
+end, so each seed runs its rounds. Each seed runs twice: from its focal, and
+from a focal `START_NUDGE` (1%) longer when the focal is refined. Each run of
+rounds is a start.
+
+The rounds of one start mute and exclude tracks by thresholds, so a difference
+of 1e-5 in one solve can send them to other tracks and another end. Such a
+difference comes from Ceres ordering parameters by memory address, which changes
+from run to run. An end two starts reach with the same tracks excluded is one
+the solve reaches again on the next run. So the kept round is the best one that
+two starts reach with the same excluded tracks. When no two agree, it is the
+best of all, and the report flags `unrepeatable`. The starts stop when the kept
+round is clean: every frame solved, no point at or behind the camera, under
+`CLEAN_ERROR` (0.3 px) in [`tracksolve/solving.py`](../tracksolve/solving.py).
+Runs on real phone footage end near 0.45 px, so a limit near there would stop on
+chance. Rendered clips reach about 0.2 px from the first seed.
 
 ## After the solve
 
@@ -157,10 +177,15 @@ already moved its cameras, points and lens to absorb what it can of that shift.
 So the module takes the skew r · v of every marker, removes its least squares
 fit by every camera, point and lens term of the solve, to first order, and fits
 the residual against what is left. The points are eliminated through their 3 × 3
-blocks, as in bundle adjustment, so the system has the size of the cameras. The
-velocity is a five point difference of the solved cameras' projections. The
-readout is the one global s, clamped to 0 to 1 frame, and the drop is measured
-on the mean marker distance, the solve's average error.
+blocks, as in bundle adjustment, so the system has the size of the cameras.
+Moving, turning or scaling the whole solve changes no projection, so that system
+has 7 directions it cannot fix. It is solved through its symmetric
+eigendecomposition, without those 7 smallest eigenvalues. numpy's `lstsq` gets
+the small singular values of some of these systems wrong, keeps one of the 7,
+and finds no readout on a clip that has one. The velocity is a five point
+difference of the solved cameras' projections. The readout is the one global s,
+clamped to 0 to 1 frame, and the drop is measured on the mean marker distance,
+the solve's average error.
 
 [`solving.focal_curve`](../tracksolve/solving.py) solves the clip again with the
 focal fixed at `focal_samples` values, with the kept tracks and keyframes. Each
@@ -275,7 +300,26 @@ raises `ValueError` and leaves them as they were.
    tracks give it from their bundles. Two clicked points give it from the rays
    through them cast onto the surface plane, so a clicked scale is measured
    again whenever the surface changes.
-6. The scene camera's parent, Scene Origin, gets the surface matrix times the
+6. A rectangle fit ([`rectangle.py`](../tracksolve/rectangle.py)) fits the plane
+   and the scale together to the 4 clicked corners of a rectangle of known
+   sides, on one solved frame or more. The unknowns are the rectangle's centre
+   and rotation in the solve's space and the log of solve units per metre.
+   Levenberg-Marquardt fits them to the corners' pixels through the solved
+   cameras and the clip's lens. One view fixes the rectangle's tilt and its size
+   against its distance, but not its distance in solve units. A weak pull toward
+   the set surface's plane fixes that: 10 px for an offset as large as the first
+   camera's distance. The first frame's corners fit first, both ways round: the
+   first side as the width, then as the height. The other frames' corners are
+   then turned to start at the corner nearest that fit's first corner, and all
+   frames fit together. The surface keeps its points, and its residual is
+   measured against the new plane. The scale is stored with the clicks, so Set
+   Surface, Find Surface and Densify fit the rectangle again from their plane.
+7. The floor check in [`surface.floor_check`](../tracksolve/surface.py) runs on
+   every surface report. A plane fitted across the desk and the things on it
+   still fits its own points, so the check looks at the scene around it: every
+   camera above the plane, a camera held near level against it, and few solved
+   points over its outline well below it.
+8. The scene camera's parent, Scene Origin, gets the surface matrix times the
    scale. The camera keeps following the solve under it.
 
 [`lengths`](../tracksolve/lengths.py) holds the presets and sheet sizes. It is

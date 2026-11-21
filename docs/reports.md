@@ -21,6 +21,8 @@ lowered it, and `flags` names the same cases for scripts:
   taken at one instant, so the rolling shutter is the cause of the error.
 - `focal_unconstrained`: a focal at an end of the fixed focal solves fits within
   10% of the best error, so the clip does not pin the focal on that side.
+- `unrepeatable`: no two solve starts ended with the same tracks excluded, so
+  another run may keep another solve.
 - `no_solve`: the solver found no camera path.
 
 `failed` means fewer than half the frames solved or a large error. The limits
@@ -41,7 +43,8 @@ The numbers behind the verdict:
 | `focal_curve`             | The fixed focal solves as `[focal mm, error px, frames solved]`, the best, and the range of focals within 10% of its error, with `open` true at an end the range reaches.                                               |
 | `keyframes`               | The two frames the solve started from.                                                                                                                                                                                  |
 | `parallax_px`             | The most parallax between two of nine frames spread over the clip.                                                                                                                                                      |
-| `seeds`                   | Each start focal and keyframe pair tried, with its first and best error and focal.                                                                                                                                      |
+| `seeds`                   | Each start focal and keyframe pair tried, with its first and best error and focal. `same_tracks_as` is the index of the first start that ended with the same tracks excluded, or `null`.                                |
+| `agreeing_starts`         | How many starts ended on the kept solve's excluded tracks. Under 2 is flagged `unrepeatable`.                                                                                                                           |
 | `rounds` and `best_round` | Each solve round of the winning seed, and the one kept.                                                                                                                                                                 |
 | `tracks` and `detection`  | Tracks found at each detection, dropped as too short, and used.                                                                                                                                                         |
 
@@ -61,14 +64,30 @@ The numbers behind the verdict:
 
 It gives these in its `units`, `metres` or `solve units`:
 
-| Key             | Meaning                                                                                                                              |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `points`        | Tracks used for the fit, and tracks rejected as off the plane.                                                                       |
-| `residual`      | RMS and worst distance of the used tracks from the plane.                                                                            |
-| `camera_height` | Camera height above the surface: first, last, lowest and highest.                                                                    |
-| `plane`         | The size and extent of the plane on the surface.                                                                                     |
-| `ranked`        | With `--find`: each plane's tracks, points, RMS, area, facing, tilt and roll, the `default` and the `pick`, both from 0.             |
-| `densify`       | With `--densify`: features detected, too short, not placed, off the plane, and added, with the RMS and point count before and after. |
+| Key               | Meaning                                                                                                                              |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `points`          | Tracks used for the fit, and tracks rejected as off the plane.                                                                       |
+| `residual`        | RMS and worst distance of the used tracks from the plane.                                                                            |
+| `camera_height`   | Camera height above the surface: first, last, lowest and highest.                                                                    |
+| `plane`           | The size and extent of the plane on the surface.                                                                                     |
+| `ranked`          | With `--find`: each plane's tracks, points, RMS, area, facing, tilt and roll, the `default` and the `pick`, both from 0.             |
+| `densify`         | With `--densify`: features detected, too short, not placed, off the plane, and added, with the RMS and point count before and after. |
+| `floor_check`     | Whether the plane is a plausible floor under a handheld camera. See below.                                                           |
+| `known_rectangle` | After a rectangle fit: what the scale report's `known_rectangle` holds, with `tilt_change_deg`, the angle the fit turned the plane.  |
+| `scale`           | With `--rect`: the scale report.                                                                                                     |
+
+`floor_check` holds `band`, a distance 0.3 times the median camera height;
+`points_over`, the solved points over the plane's outline; `points_below` and
+`points_above`, those more than `band` below and above the plane; and
+`tilt_deg`, the angle between the plane's normal and the cameras' mean up axis,
+and `roll_deg`, the plane's mean roll against the cameras' right axes. `flags`
+names each failed check and `warnings` says it in a sentence:
+
+- `camera_below`: the camera is at or below the plane on some frame.
+- `rolled`: `roll_deg` is over 10 degrees, where a handheld camera stays near
+  level.
+- `cuts_through`: at least 3 of the points over the outline, and 5% of them, sit
+  more than `band` below the plane, where a floor has nothing.
 
 ## Scale report
 
@@ -87,6 +106,23 @@ The presets and their lengths in metres:
 | `letter-long`  | 0.2794 | US letter long side  |
 | `letter-short` | 0.2159 | US letter short side |
 | `card-long`    | 0.0856 | bank card long side  |
+
+The scale report from a rectangle fit (`bin/surface --rect`, or Click 4 Corners
+in the panel) has empty `tracks` and `length_m` the rectangle's first side. Its
+`known_rectangle` gives the `preset`, `size_m`, the `clicks` on each frame from
+the frame's bottom left, and `reprojection_px`, the RMS distance from the
+clicked corners to the fitted rectangle's. Its `frames` gives, for each frame,
+the clicked corners cast onto the fitted plane: `sides_m`, `side_errors` of the
+two pairs of opposite sides against `size_m` as fractions, `angles_deg` and
+`worst_angle_error_deg`.
+
+The rectangle presets, `--preset` of `bin/surface --rect`, in metres:
+
+| Preset   | Sides            | What            |
+| -------- | ---------------- | --------------- |
+| `a4`     | 0.297 x 0.210    | A4 sheet        |
+| `letter` | 0.2794 x 0.2159  | US letter sheet |
+| `card`   | 0.0856 x 0.05398 | bank card       |
 
 ## Drop report
 

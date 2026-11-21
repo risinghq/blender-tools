@@ -117,8 +117,11 @@ def test_a_wall_proxy_stops_cubes_that_slide_into_it(motion):
     )
     through, stopped = out[3]["result"], out[6]["result"]
     assert min(through.values()) < -CUBE, through
+    # A cube may come to rest against another one that touches the wall, so
+    # only the nearest must touch it; none may pass through.
+    assert min(stopped.values()) <= 0.1 * CUBE, stopped
     for name, gap in stopped.items():
-        assert -0.02 * CUBE <= gap <= 0.1 * CUBE, (name, gap)
+        assert gap >= -0.02 * CUBE, (name, gap)
 
 
 def test_a_collection_from_another_file_drops_with_a_shape_for_each_geometry(ground):

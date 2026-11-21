@@ -9,20 +9,39 @@ scene camera's world matrix on every frame, and "detach" stops the scene
 camera following the solve, "unsolved_click" moves the stored clicked
 scale to a frame the solve has no camera for, "tilt" turns the stored
 surface about its X axis, and "save" writes a copy beside the file.
+"gravity" sets the scene's gravity, "place" takes a dropped body out of
+the simulation and stands it on the surface at a point, "render" writes
+frames of the composite, with objects hidden from it, and "lowest" gives
+each dropped body's points nearest a plane. "legacy" drops a body the
+way bin/drop did when its role was "cube", and "roles" counts the
+objects, meshes, materials and collections of each role.
 """
 
 import json
 import sys
 from pathlib import Path
 
+import bmesh
 import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tracksolve.densify import densify  # noqa: E402
-from tracksolve.drop import drop_cubes  # noqa: E402
-from tracksolve.scene import SCALE_KEY, SURFACE_KEY, store, stored  # noqa: E402
+from tracksolve.drop import _free_bake, _rigid_world, drop_cubes, drop_objects  # noqa: E402
+from tracksolve.layout import add_holdout, remove_holdout, set_proxies  # noqa: E402
+from tracksolve.scene import (  # noqa: E402
+    DROP_KEY,
+    DROPPED,
+    DROPPED_BEFORE,
+    ROLE_KEY,
+    SCALE_KEY,
+    SURFACE_KEY,
+    store,
+    stored,
+    tag,
+    tagged,
+)
 from tracksolve.surface import (  # noqa: E402
     clear_setup,
     clicked_scale,
@@ -106,10 +125,156 @@ def save(scene, clip, name):
     return path
 
 
+def holdout(scene, clip, frame, pixels, shape, height=None, top=None, name=None):
+    """add_holdout on clicks given in pixels from the top left."""
+    flip = clip.size[1]
+    pixels = [(x, flip - y) for x, y in pixels]
+    if top is not None:
+        top = (top[0], (top[1][0], flip - top[1][1]))
+    return add_holdout(scene, clip, frame, pixels, shape, height, top, name)
+
+
+def gravity(scene, clip, vector):
+    scene.gravity = vector
+    return list(scene.gravity)
+
+
+def place(scene, clip, name, point):
+    """Take the dropped body name out of the simulation, upright, its
+    lowest point on the surface at point."""
+    _free_bake(scene)
+    obj = bpy.data.objects[name]
+    scene.rigidbody_world.collection.objects.unlink(obj)
+    obj.rotation_quaternion = (1, 0, 0, 0)
+    obj.location = (point[0], point[1], obj.dimensions[2] / 2)
+    scene.frame_set(scene.frame_start)
+    return [round(v, 6) for v in obj.location]
+
+
+def render(scene, clip, frames, name, hidden=(), percentage=50, samples=8):
+    """Render frames of the composite to NAME_FRAME.png beside the file,
+    and its RGBA pixels, bottom row first, to NAME_FRAME.npy, with the
+    objects hidden not rendered."""
+    folder = Path(bpy.data.filepath).parent
+    for obj in hidden:
+        bpy.data.objects[obj].hide_render = True
+    scene.render.resolution_percentage = percentage
+    scene.cycles.samples = samples
+    scene.cycles.seed = 0
+    paths = []
+    for frame in frames:
+        scene.frame_set(frame)
+        path = folder / f"{name}_{frame}.png"
+        scene.render.filepath = str(path)
+        bpy.ops.render.render(write_still=True)
+        image = bpy.data.images.load(str(path))
+        pixels = np.empty(len(image.pixels), np.float32)
+        image.pixels.foreach_get(pixels)
+        np.save(path.with_suffix(".npy"), pixels.reshape(image.size[1], image.size[0], 4))
+        bpy.data.images.remove(image)
+        paths.append(str(path.with_suffix(".npy")))
+    for obj in hidden:
+        bpy.data.objects[obj].hide_render = False
+    return paths
+
+
+def lowest(scene, clip, point, normal):
+    """Each dropped body's signed distance, at its deepest vertex on the
+    last frame, from the plane through point with normal."""
+    scene.frame_set(scene.frame_end)
+    out = {}
+    for obj in tagged(DROPPED):
+        m = np.array(obj.matrix_world)
+        v = np.array([list(p.co) for p in obj.data.vertices]) @ m[:3, :3].T + m[:3, 3]
+        out[obj.name] = float(((v - point) @ np.asarray(normal)).min())
+    scene.frame_set(scene.frame_start)
+    return out
+
+
+def legacy(scene, clip, name):
+    """Save a copy NAME.blend with one rigid-body cube in a collection,
+    with its mesh and material, all of the role DROPPED_BEFORE, and the
+    drop stored."""
+    collection = tag(bpy.data.collections.new("Dropped Cubes"), DROPPED_BEFORE)
+    scene.collection.children.link(collection)
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=0.1)
+    mesh = tag(bpy.data.meshes.new("Dropped Cube"), DROPPED_BEFORE)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.materials.append(tag(bpy.data.materials.new("Dropped Cube 1"), DROPPED_BEFORE))
+    obj = tag(bpy.data.objects.new("Cube 01", mesh), DROPPED_BEFORE)
+    collection.objects.link(obj)
+    _rigid_world(scene).collection.objects.link(obj)
+    obj.location = (0.0, 0.0, 0.05)
+    store(scene, DROP_KEY, {"count": 1})
+    return save(scene, clip, f"{name}.blend")
+
+
+def roles(scene, clip):
+    kinds = ("objects", "meshes", "materials", "collections")
+    out = {}
+    for kind in kinds:
+        for block in getattr(bpy.data, kind):
+            role = block.get(ROLE_KEY)
+            if role in (DROPPED, DROPPED_BEFORE):
+                out.setdefault(role, {}).setdefault(kind, 0)
+                out[role][kind] += 1
+    return out
+
+
+def library(scene, clip, name):
+    """Write NAME.blend beside the file with a collection Mix of a cube, a
+    ball, a cone and a ring, and nothing of them in this file."""
+    collection = bpy.data.collections.new("Mix")
+    shapes = {
+        "Cube": lambda bm: bmesh.ops.create_cube(bm, size=0.2),
+        "Ball": lambda bm: bmesh.ops.create_icosphere(bm, subdivisions=2, radius=0.1),
+        "Cone": lambda bm: bmesh.ops.create_cone(
+            bm, cap_ends=True, segments=16, radius1=0.1, radius2=0.0, depth=0.2
+        ),
+    }
+    for shape, build in shapes.items():
+        bm = bmesh.new()
+        build(bm)
+        mesh = bpy.data.meshes.new(shape)
+        bm.to_mesh(mesh)
+        bm.free()
+        collection.objects.link(bpy.data.objects.new(shape, mesh))
+    curve = bpy.data.curves.new("Ring", "CURVE")
+    curve.dimensions = "3D"
+    curve.bevel_depth = 0.03
+    spline = curve.splines.new("NURBS")
+    spline.points.add(7)
+    for i, point in enumerate(spline.points):
+        a = i * np.pi / 4
+        point.co = (0.1 * np.cos(a), 0.1 * np.sin(a), 0.0, 1.0)
+    spline.use_cyclic_u = True
+    collection.objects.link(bpy.data.objects.new("Ring", curve))
+    path = Path(bpy.data.filepath).with_name(f"{name}.blend")
+    bpy.data.libraries.write(str(path), {collection}, fake_user=True)
+    objects = list(collection.objects)
+    bpy.data.batch_remove([*objects, *(o.data for o in objects), collection])
+    return str(path)
+
+
 STEPS = {
     "surface": lambda s, c, names: set_surface(s, c, names),
     "scale": lambda s, c, a, b, length: set_scale(s, c, [a, b], length),
     "drop": lambda s, c, count, size, height, seed: drop_cubes(s, c, count, size, height, seed),
+    "objects": lambda s, c, count, size, height, seed, **kw: drop_objects(
+        s, c, count, size, height, seed, **kw
+    ),
+    "proxy": lambda s, c, planes, margin, tracks=(): set_proxies(s, c, planes, margin, tracks),
+    "holdout": holdout,
+    "unhold": lambda s, c, name: remove_holdout(s, c, name),
+    "gravity": gravity,
+    "place": place,
+    "render": render,
+    "lowest": lowest,
+    "library": library,
+    "legacy": legacy,
+    "roles": roles,
     "find": lambda s, c, pick=None: find_surface(s, c, pick),
     "pick": lambda s, c, index: pick_surface(s, c, index),
     "densify": lambda s, c: densify(s, c, log=lambda line: None)[0],
@@ -133,8 +298,9 @@ def main():
     clip = scene.active_clip
     out = []
     for name, *args in steps:
+        kwargs = args.pop() if args and isinstance(args[-1], dict) and name == "objects" else {}
         try:
-            out.append({"step": name, "result": STEPS[name](scene, clip, *args)})
+            out.append({"step": name, "result": STEPS[name](scene, clip, *args, **kwargs)})
         except ValueError as e:
             out.append({"step": name, "refused": str(e)})
     print("STEPS " + json.dumps(out))

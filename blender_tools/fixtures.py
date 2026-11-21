@@ -10,7 +10,8 @@ f_0001.png onward and truth.json with the camera's world matrix on every
 frame. The motion camera travels sideways past boxes at several depths; the
 rotate camera stays in place and only turns. The ground camera looks down
 at a ground plane at Z = 0 with boxes on it and rises as it moves; its
-truth.json also holds the two markers on the ground and their distance.
+truth.json also holds the two markers on the ground and their distance, and
+each box's centre on the ground, side and turn about Z.
 The markers stay well inside the frame on every frame of the ground clip: a
 track that reaches the frame's edge drifts there and the solve drops it.
 
@@ -336,6 +337,7 @@ def solve_set(out):
         survey,
         markers=[list(m) for m in MARKERS],
         marker_distance=math.dist(*MARKERS),
+        boxes=[{"centre": [x, y], "size": size, "turn_deg": 25 * x} for x, y, size in GROUND_BOXES],
     )
 
 

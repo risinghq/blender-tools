@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -102,3 +103,70 @@ def shutter_clips(tmp_path_factory):
     """The shaking clips, one with a global and one with a rolling shutter,
     rendered once per test run."""
     return _render(tmp_path_factory.mktemp("shutter"), "shutter")
+
+
+REFUSED = 2
+
+
+def shell(name, *args):
+    """Run bin/NAME with args and return the finished process."""
+    return subprocess.run(
+        [sys.executable, str(ROOT / "bin" / name), *map(str, args)],
+        capture_output=True,
+        text=True,
+        timeout=BLENDER_TIMEOUT,
+        env={**os.environ, "BLENDER": blender_binary()},
+    )
+
+
+def done(name, *args):
+    proc = shell(name, *args)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    blend = args[0]
+    return json.loads(blend.with_name(f"{blend.stem}-{name}.json").read_text())
+
+
+def measure(blend, truth):
+    output = run_blender(blend, "-P", ROOT / "tests/blender/measure_ground.py", "--", truth)
+    return printed(output, "GROUND ")
+
+
+def steps(blend, *calls):
+    output = run_blender(blend, "-P", ROOT / "tests/blender/steps.py", "--", json.dumps(calls))
+    return printed(output, "STEPS ")
+
+
+@pytest.fixture(scope="session")
+def ground(clips, tmp_path_factory):
+    """The solved ground clip and what the truth says about its tracks."""
+    out = tmp_path_factory.mktemp("ground")
+    track(clips / "ground" / "f_0001.png", out)
+    truth = clips / "ground" / "truth.json"
+    blend = out / "f_0001.blend"
+    facts = measure(blend, truth)
+    assert all(m["gap_px"] < 4 for m in facts["markers"]), facts["markers"]
+    facts["distance"] = json.loads(truth.read_text())["marker_distance"]
+    return blend, truth, facts
+
+
+def copy(blend, name):
+    """A copy beside blend, so the clip's relative path still resolves."""
+    target = blend.with_name(f"{name}.blend")
+    shutil.copy(blend, target)
+    return target
+
+
+def oriented(ground, name):
+    blend, _, facts = ground
+    target = copy(blend, name)
+    found = done("surface", target, "--find")
+    a, b = (m["track"] for m in facts["markers"])
+    done("scale", target, a, b, facts["distance"])
+    return target, found
+
+
+@pytest.fixture(scope="session")
+def motion(clips, tmp_path_factory):
+    """The motion clip's report and the folder bin/track wrote it to."""
+    out = tmp_path_factory.mktemp("motion")
+    return track(clips / "motion" / "f_0001.png", out), out

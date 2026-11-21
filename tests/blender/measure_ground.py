@@ -136,7 +136,7 @@ def camera_against_truth(scene, truth):
 
 
 def cubes_at_end(scene):
-    cubes = [o for o in bpy.data.objects if o.get("tracksolve_role") == "cube"]
+    cubes = [o for o in bpy.data.objects if o.get("tracksolve_role") == "dropped"]
     scene.frame_set(scene.frame_end)
     rows = []
     for obj in cubes:

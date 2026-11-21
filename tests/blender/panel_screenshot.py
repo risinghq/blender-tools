@@ -1,9 +1,12 @@
 """Press the installed Auto Track's buttons in Blender's window and screenshot it.
 
 bin/blender tests/blender/panel_screenshot.py --window --user [--windows]
-    --send CLIP [--send TRUTH_JSON] --out DIR
+    --send CLIP [--send TRUTH_JSON] [--send LIBRARY_BLEND] --out DIR
     [-- [--densify] [--preset KEY --frame F --points X,Y X,Y [--corners X,Y X,Y]]
         [--rect KEY --rect-at F X,Y X,Y X,Y X,Y ...] [--cube-size METRES]
+        [--keep N ...] [--wall-tracks NAME,NAME,...] [--margin METRES]
+        [--holdout KIND NAME FRAME TOP_FRAME TOP_X,Y X,Y X,Y [X,Y] ...]
+        [--collection NAME] [--drop-count N] [--drop-scale MIN,MAX]
         [--camera-frames F ...]]
 
 CLIP is a frame, a movie or a plate folder bin/ingest wrote; a plate opens
@@ -11,17 +14,28 @@ with Open Plate. --user starts Blender with the user's extensions, so the
 buttons are the ones bin/install put there. Removes the startup objects,
 opens the clip in a Movie Clip Editor over the whole window and presses
 Track and Solve, then Find Surface, Set Surface, Densify with --densify,
-the scale button and Drop Cubes, stopping at the first that does not
-finish. With --preset the scale is Click 2 Points, given the points and the
+the scale button, Set Proxies and Add Holdout when asked, and Drop,
+stopping at the first that does not finish.
+
+With --preset the scale is Click 2 Points, given the points and the
 sheet's other corners in pixels from the top left of frame F. With --rect
 it is Click 4 Corners of the rectangle preset KEY, once for each
---rect-at, a frame and the corners in pixels from its top left. Otherwise it
-is Set Scale on the two tracks nearest the markers in TRUTH_JSON, the
+--rect-at, a frame and the corners in pixels from its top left. Otherwise
+it is Set Scale on the two tracks nearest the markers in TRUTH_JSON, the
 ground clip's truth, and their true distance; without it, the first and
-last found tracks at 1 m. Writes panel.png of the editor with its panel,
-camera.png of the 3D view through the camera on the last frame, or
-camera-F.png on each of --camera-frames, and steps.json with each
-button's result and what the steps stored.
+last found tracks at 1 m.
+
+Set Proxies keeps the found planes --keep numbers and, with --wall-tracks,
+a wall through those tracks. Each --holdout is Add Holdout of KIND
+rectangle, quad or cylinder named NAME, its top edge clicked on TOP_FRAME
+at TOP and its footprint on FRAME at the points after it, all in pixels
+from the top left. --collection drops copies of that collection of the
+LIBRARY_BLEND sent.
+
+Writes panel.png of the editor with its panel, camera.png of the 3D view
+through the camera on the last frame, or camera-F.png on each of
+--camera-frames, and steps.json with each button's result and what the
+steps stored.
 """
 
 import argparse
@@ -37,6 +51,7 @@ from blender_tools.window import biggest_area, fill_window, screenshot, scroll_t
 
 DROP_COUNT = 8
 DROP_SIZE = 0.15
+MARGIN = 0.05
 
 
 def select(clip, names):
@@ -83,6 +98,13 @@ def options():
     parser.add_argument("--rect")
     parser.add_argument("--rect-at", nargs=5, action="append", default=[])
     parser.add_argument("--cube-size", type=float, default=DROP_SIZE)
+    parser.add_argument("--keep", type=int, nargs="+", default=[])
+    parser.add_argument("--wall-tracks")
+    parser.add_argument("--margin", type=float, default=MARGIN)
+    parser.add_argument("--holdout", nargs="+", action="append", default=[])
+    parser.add_argument("--collection")
+    parser.add_argument("--drop-count", type=int, default=DROP_COUNT)
+    parser.add_argument("--drop-scale", type=point, default=(1.0, 1.0))
     parser.add_argument("--camera-frames", type=int, nargs="+", default=[])
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
 
@@ -121,7 +143,54 @@ def press_scale(clip, scene, found, truth_path, o):
     return sorted(bpy.ops.tracksolve.set_scale())
 
 
-def press_buttons(clip_path, truth_path, o):
+def press_layout(clip, scene, o):
+    """Set Proxies and Add Holdout as o asks; {button: result}."""
+    results = {}
+    if o.keep or o.wall_tracks:
+        for number in o.keep:
+            scene.tracksolve.layout_keep[number - 1] = True
+        if o.wall_tracks:
+            select(clip, o.wall_tracks.split(","))
+            scene.tracksolve.layout_selected = True
+        scene.tracksolve.layout_margin = o.margin
+        results["set_proxies"] = sorted(bpy.ops.tracksolve.set_proxies())
+        if results["set_proxies"] != ["FINISHED"]:
+            return results
+    height = clip.size[1]
+    for kind, name, frame, top_frame, *corners in o.holdout:
+        pixels = [tuple(float(v) for v in c.split(",")) for c in corners]
+        top = pixels[0]
+        points = [{"name": str(i), "co": (x, height - y)} for i, (x, y) in enumerate(pixels[1:])]
+        scene.tracksolve.holdout_footprint = kind
+        scene.tracksolve.holdout_name = name
+        scene.tracksolve.holdout_height = 0.0
+        result = sorted(
+            bpy.ops.tracksolve.add_holdout(
+                frame=int(frame),
+                points=points,
+                top_frame=int(top_frame),
+                top=(top[0], height - top[1]),
+            )
+        )
+        results[f"add_holdout {name}"] = result
+        if result != ["FINISHED"]:
+            return results
+    return results
+
+
+def press_drop(scene, o, library):
+    s = scene.tracksolve
+    s.drop_count = o.drop_count
+    s.drop_size = o.cube_size
+    s.drop_scale = o.drop_scale
+    if o.collection:
+        s.drop_source = "collection"
+        s.drop_name = o.collection
+        s.drop_file = str(library)
+    return sorted(bpy.ops.tracksolve.drop_cubes())
+
+
+def press_buttons(clip_path, truth_path, library, o):
     """Press each button in turn; returns {button: result} up to the first
     that does not finish. Track and Solve must finish."""
     for obj in list(bpy.data.objects):
@@ -150,9 +219,11 @@ def press_buttons(clip_path, truth_path, o):
         results["scale"] = press_scale(clip, scene, found, truth_path, o)
         if results["scale"] != ["FINISHED"]:
             return results
-        scene.tracksolve.drop_count = DROP_COUNT
-        scene.tracksolve.drop_size = o.cube_size
-        results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())
+        layout = press_layout(clip, scene, o)
+        results.update(layout)
+        if any(r != ["FINISHED"] for r in layout.values()):
+            return results
+        results["drop_cubes"] = press_drop(scene, o, library)
         select(clip, found)
     return results
 
@@ -161,11 +232,13 @@ def proof():
     sent = session.sent()
     out = session.out_dir()
     o = options()
-    results = press_buttons(sent[0], sent[1] if len(sent) > 1 else None, o)
+    truth = next((p for p in sent[1:] if p.suffix == ".json"), None)
+    library = next((p for p in sent[1:] if p.suffix == ".blend"), None)
+    results = press_buttons(sent[0], truth, library, o)
     scene = bpy.context.scene
     stored = {
         key: json.loads(scene[f"tracksolve_{key}"])
-        for key in ("report", "found", "surface", "scale", "drop")
+        for key in ("report", "found", "surface", "scale", "proxies", "holdouts", "drop")
         if scene.get(f"tracksolve_{key}")
     }
     (out / "steps.json").write_text(

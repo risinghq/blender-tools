@@ -10,13 +10,6 @@ from conftest import BLENDER_TIMEOUT, ROOT, blender_binary, printed, run_blender
 LENS_NODE = ROOT / "tests/blender/lens_node.py"
 
 
-@pytest.fixture(scope="module")
-def motion(clips, tmp_path_factory):
-    """The motion clip's report and the folder bin/track wrote it to."""
-    out = tmp_path_factory.mktemp("motion")
-    return track(clips / "motion" / "f_0001.png", out), out
-
-
 def test_moving_camera_matches_its_true_path(clips, motion):
     report, out = motion
 

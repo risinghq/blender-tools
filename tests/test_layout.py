@@ -1,0 +1,262 @@
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+from conftest import REFUSED, copy, done, measure, oriented, shell, steps
+
+from blender_tools.lens import Lens
+
+BOX = 2
+HOLDOUT_FRAME = 1
+TOP_FRAME = 60
+CUBE = 0.3
+CHANGED = 0.02
+SIZE = (640, 360)
+
+
+def true_box(truth, index):
+    """The fixture's box: its centre, its side, and its 8 corners, bottom
+    first, counter-clockwise from above."""
+    box = truth["boxes"][index]
+    (x, y), size = box["centre"], box["size"]
+    turn = math.radians(box["turn_deg"])
+    c, s = math.cos(turn), math.sin(turn)
+    half = size / 2
+    square = [(-half, -half), (half, -half), (half, half), (-half, half)]
+    flat = [(x + c * u - s * v, y + s * u + c * v) for u, v in square]
+    corners = np.array([(px, py, z) for z in (0.0, size) for px, py in flat])
+    return np.array([x, y, half]), size, corners
+
+
+def true_pixels(truth, frame, points):
+    """points as the true camera sees them on frame, from the top left."""
+    focal = truth["lens"] / truth["sensor"] * SIZE[0]
+    lens = Lens("POLYNOMIAL", focal, (SIZE[0] / 2, SIZE[1] / 2), SIZE)
+    pixels, depth = lens.project(np.array(truth["frames"][str(frame)]), np.asarray(points))
+    assert (depth > 0).all()
+    return [[float(x), SIZE[1] - float(y)] for x, y in pixels]
+
+
+def in_camera(matrix, point):
+    """point in the camera's frame, in the world's units: a scene camera
+    carries the scale of the origin it hangs from."""
+    m = np.array(matrix, float)
+    m[:3, :3] /= np.linalg.norm(m[:3, :3], axis=0)
+    return (np.linalg.inv(m) @ np.r_[point, 1.0])[:3]
+
+
+def true_scale(blend, truth_path):
+    """How many true metres one metre of the scene is: the scene's scale
+    comes from tracked markers, a few percent off."""
+    rows = measure(blend, truth_path)["camera"]
+    return float(np.mean([r["true"] / r["height"] for r in rows]))
+
+
+def test_a_holdout_clicked_on_a_box_matches_it_and_hides_a_cube_behind_it(ground):
+    _, truth_path, _ = ground
+    blend, _ = oriented(ground, "holdout")
+    truth = json.loads(truth_path.read_text())
+    scale = true_scale(blend, truth_path)
+    centre, size, corners = true_box(truth, BOX)
+    footprint = true_pixels(truth, HOLDOUT_FRAME, corners[:3])
+    near_top = (corners[4] + corners[5]) / 2
+    top = true_pixels(truth, TOP_FRAME, [near_top])[0]
+
+    out = steps(
+        blend,
+        ["holdout", HOLDOUT_FRAME, footprint, "box", None, [TOP_FRAME, top], "Box"],
+        ["cameras"],
+        ["objects", 1, CUBE, 0.5, 1, {}],
+        ["save", "holdout-dropped.blend"],
+    )
+    holdout, cameras = out[0]["result"], out[1]["result"]
+    assert holdout["kind"] == "rectangle" and holdout["height_from"] == "top click", holdout
+    np.testing.assert_allclose(np.multiply(holdout["dimensions"], scale), [size] * 3, rtol=0.02)
+    camera = cameras[HOLDOUT_FRAME - 1]
+    seen = in_camera(camera, holdout["centre"]) * scale
+    true = in_camera(truth["frames"][str(HOLDOUT_FRAME)], centre)
+    assert np.linalg.norm(seen - true) <= 0.02 * np.linalg.norm(true), (seen, true)
+
+    eye = np.asarray(camera)[:2, 3]
+    middle = np.asarray(holdout["centre"][:2])
+    away = (middle - eye) / np.linalg.norm(middle - eye)
+    behind = middle + away * (size / 2 + CUBE / 2 + 0.05)
+    cube = out[2]["result"]["cubes"][0]["name"]
+    out = steps(
+        blend.with_name("holdout-dropped.blend"),
+        ["place", cube, behind.tolist()],
+        ["render", [HOLDOUT_FRAME], "with"],
+        ["render", [HOLDOUT_FRAME], "without", ["Box"]],
+        ["render", [HOLDOUT_FRAME], "plate", [cube]],
+    )
+    with_box, without_box, plate = (np.load(o["result"][0])[..., :3] for o in out[1:])
+    cube_shows = np.abs(without_box - plate).max(axis=2) > CHANGED
+    still_shows = np.abs(with_box - plate).max(axis=2) > CHANGED
+    hidden = cube_shows & ~still_shows
+    assert hidden.sum() >= 0.4 * cube_shows.sum(), (hidden.sum(), cube_shows.sum())
+    assert (still_shows & ~cube_shows).sum() <= 0.01 * cube_shows.sum()
+
+
+def wall_plane(found):
+    planes = found["ranked"]["planes"]
+    return next(i + 1 for i, p in enumerate(planes) if p["facing"] == "wall")
+
+
+def test_a_wall_proxy_stops_cubes_that_slide_into_it(motion):
+    _, folder = motion
+    blend = copy(folder / "f_0001.blend", "wall")
+    found = done("surface", blend, "--find")
+    wall = wall_plane(found)
+    tracks = ",".join(found["ranked"]["planes"][wall - 1]["tracks"])
+    named = done("proxy", blend, "--tracks", tracks, "--margin", 4)["planes"][0]
+    proxies = done("proxy", blend, "--planes", wall, "--margin", 4)
+    row = proxies["planes"][0]
+    assert named["facing"] == row["facing"] == "wall"
+    np.testing.assert_allclose(named["normal"], row["normal"], atol=1e-6)
+    np.testing.assert_allclose(named["outline"], row["outline"], atol=1e-6)
+    normal = np.asarray(row["normal"])
+    level = np.r_[normal[:2], 0.0] / np.linalg.norm(normal[:2])
+    pull = (-2 * 9.81 * level + [0, 0, -9.81]).tolist()
+    drop = [4, CUBE, 0.2, 1, {}]
+    plane = [row["centre"], row["normal"]]
+
+    out = steps(
+        blend,
+        ["gravity", pull],
+        ["proxy", [], 4],
+        ["objects", *drop],
+        ["lowest", *plane],
+        ["proxy", [wall], 4],
+        ["objects", *drop],
+        ["lowest", *plane],
+    )
+    through, stopped = out[3]["result"], out[6]["result"]
+    assert min(through.values()) < -CUBE, through
+    for name, gap in stopped.items():
+        assert -0.02 * CUBE <= gap <= 0.1 * CUBE, (name, gap)
+
+
+def test_a_collection_from_another_file_drops_with_a_shape_for_each_geometry(ground):
+    blend, _ = oriented(ground, "collection")
+    out = steps(blend, ["library", "mix"])
+    report = done(
+        "drop",
+        blend,
+        "--collection",
+        "Mix",
+        "--from",
+        out[0]["result"],
+        "--count",
+        8,
+        "--scale",
+        "0.8,1.2",
+        "--tilt",
+        30,
+    )
+
+    shapes = {p["name"]: p["collision_shape"] for p in report["source"]["prototypes"]}
+    assert shapes == {
+        "Ball": "CONVEX_HULL",
+        "Cone": "CONVEX_HULL",
+        "Cube": "CONVEX_HULL",
+        "Ring": "MESH",
+    }
+    assert len(report["cubes"]) == 8
+    for body in report["cubes"]:
+        assert body["lowest"] >= -0.02 * 0.2 * body["scale"], body
+        assert 0.8 <= body["scale"] <= 1.2, body
+        assert body["collision_shape"] == shapes[body["prototype"]], body
+
+
+def test_rerunning_drop_replaces_legacy_cubes(ground):
+    blend, _ = oriented(ground, "legacy-source")
+    legacy = Path(steps(blend, ["legacy", "legacy"])[0]["result"])
+    assert steps(legacy, ["roles"])[0]["result"]["cube"] == {
+        "objects": 1,
+        "meshes": 1,
+        "materials": 1,
+        "collections": 1,
+    }
+
+    report = done("drop", legacy, "--count", 3)
+    roles = steps(legacy, ["roles"])[0]["result"]
+    assert [c["name"] for c in report["cubes"]] == [f"Cube {i:02d}" for i in (1, 2, 3)]
+    assert "cube" not in roles, roles
+    assert roles["dropped"]["objects"] == 3, roles
+
+
+@pytest.mark.parametrize(
+    "surfaced, calls, refusals",
+    [
+        (
+            False,
+            [
+                ["proxy", [1], 0.05],
+                ["holdout", 1, [[100, 300], [200, 300], [200, 250]], "box", 0.3],
+                ["objects", 2, 0.1, 0.5, 1, {"source": {"object": "Nothing"}}],
+            ],
+            ["Set a surface first"] * 3,
+        ),
+        (
+            True,
+            [
+                ["proxy", [99], 0.05],
+                ["proxy", [1], -1],
+                ["proxy", [], 0.05, [["Nothing", "Track", "Track.001"]]],
+                ["holdout", 1, [[100, 300], [200, 300], [300, 300]], "box", 0.3],
+                ["holdout", 1, [[100, 300], [200, 300]], "box", 0.3],
+                ["holdout", 1, [[100, 300], [200, 300], [200, 250]], "box", None],
+                ["holdout", 1, [[100, 300], [200, 300]], "cylinder", None, [60, [5, 5]]],
+                ["unhold", "Nothing"],
+                ["objects", 2, 0.1, 0.5, 1, {"source": {"object": "Nothing"}}],
+                [
+                    "objects",
+                    2,
+                    0.1,
+                    0.5,
+                    1,
+                    {"source": {"collection": "Mix", "from": "/no/such.blend"}},
+                ],
+                ["objects", 2, 0.1, 0.5, 1, {"tilt": 200}],
+            ],
+            [
+                "pick planes from 1 to",
+                "the margin cannot be below 0",
+                "no solved track named Nothing",
+                "the 3 corners lie on a line",
+                "a box takes 3 or 4 footprint corners (2 given)",
+                "Enter the object's height",
+                "the top click is not above the footprint",
+                "no holdout named Nothing",
+                "the file has no object named Nothing",
+                "no file at /no/such.blend",
+                "the tilt range is from 0 to 180 degrees",
+            ],
+        ),
+    ],
+    ids=["before the surface", "after the surface"],
+)
+def test_refused_layout_steps_change_nothing(ground, surfaced, calls, refusals):
+    blend, _, facts = ground
+    first = [["find"], ["surface", facts["ground"]]] if surfaced else []
+    out = steps(blend, *first, ["state"], *calls, ["state"])[len(first) :]
+    said = [o.get("refused", "") for o in out[1:-1]]
+    assert all(s.startswith(r) for s, r in zip(said, refusals, strict=True)), said
+    assert out[0]["result"] == out[-1]["result"]
+
+
+def test_shell_layout_steps_refuse_with_exit_2_and_leave_the_file(ground):
+    blend, _, _ = ground
+    target = copy(blend, "refused-layout")
+    before = target.read_bytes()
+    for name, *args in [
+        ["proxy", "--planes", "1"],
+        ["holdout", "--frame", 1, "--footprint", "100,60", "200,60", "200,110", "--height", 1],
+        ["drop", "--object", "Nothing"],
+    ]:
+        proc = shell(name, target, *args)
+        assert proc.returncode == REFUSED, proc.stdout + proc.stderr
+        assert "refused: Set a surface first" in proc.stdout
+        assert target.read_bytes() == before

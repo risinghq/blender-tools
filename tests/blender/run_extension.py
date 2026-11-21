@@ -7,8 +7,9 @@ the extension in, so the extension loads from the repository install.
 Presses Track and Solve, then Find Surface and Set Surface, checks that
 Densify is enabled without pressing it, then presses Click 2 Points on two
 of the surface's markers, Click 4 Corners on four of them as a 1 x 0.5 m
-rectangle, Set Scale on two of the surface's tracks, Drop
-Cubes, and Planar Track on a quad of the ground in the first frame. Prints
+rectangle, Set Scale on two of the surface's tracks, Set Proxies with the
+first wall kept, Add Holdout over three of those corners at a typed height,
+Drop Cubes, and Planar Track on a quad of the ground in the first frame. Prints
 "EXTRESULT " and the results of the operators, "EXTREPORT " and the
 tracking report stored on the scene, and "EXTSTEPS " and JSON of what the
 later steps stored.
@@ -76,6 +77,12 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     scene.tracksolve.click_shape = "points"
     select([found[0], found[-1]])
     results["set_scale"] = sorted(bpy.ops.tracksolve.set_scale())
+    planes = json.loads(scene["tracksolve_found"])["planes"]
+    wall = next(i for i, p in enumerate(planes) if p["facing"] == "wall")
+    scene.tracksolve.layout_keep[wall] = True
+    results["set_proxies"] = sorted(bpy.ops.tracksolve.set_proxies())
+    scene.tracksolve.holdout_height = 0.3
+    results["add_holdout"] = sorted(bpy.ops.tracksolve.add_holdout(frame=frame, points=corners[:3]))
     scene.tracksolve.drop_count = 3
     results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())
     scene.tracksolve.planar_corners = GROUND_QUAD
@@ -88,7 +95,7 @@ print(
     + json.dumps(
         {
             key: json.loads(scene[f"tracksolve_{key}"])
-            for key in ("surface", "scale", "drop", "planar")
+            for key in ("surface", "scale", "proxies", "holdouts", "drop", "planar")
         }
     )
 )

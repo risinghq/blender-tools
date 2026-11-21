@@ -29,8 +29,9 @@ description = "Build every extension and the extension repository into dist/"
 depends = ["blender"]
 run = "uv run python tools/build.py"
 
-[tasks.install]
-description = "Install or update the extensions from dist/ in a Blender"
+[tasks.install-extensions]
+description = "Build, then install or update the extensions in a Blender"
+depends = ["build"]
 run = "uv run python bin/install"
 
 [tasks.check]

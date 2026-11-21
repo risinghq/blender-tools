@@ -9,7 +9,12 @@ Auto Track, the first tool, tracks a video clip on its own and solves the camera
 that filmed it. It then reports how good the solve is and gives a verdict of
 `good`, `usable` or `failed`. It runs from a shell with Blender in the
 background, or from a panel in Blender's Movie Clip Editor. Both run the same
-code. It needs Blender 5.3.
+code. It needs Blender 5.3. The report also says how much rolling shutter is in
+the solve's error and which focal lengths fit the clip almost as well as the
+solved one.
+
+The solved lens leaves Blender as ST-maps that undistort and redistort the
+footage in a compositor such as Nuke, and as an undistorted copy of the footage.
 
 After a solve, the tool puts a plane on a real surface in the footage, such as a
 table, and sets the scene's scale in metres from two tracks a known distance
@@ -121,6 +126,10 @@ writes four files named after the clip. Without `--out`, they go to a
 - `out/clip-tracks.png` shows frames one above the other with each solved point
   labelled by its track name. Use it to pick tracks for the commands below.
 
+After the solve, the command solves the clip 13 more times with the focal fixed,
+from 0.625 to 1.6 times the solved focal, to find the focals the clip cannot
+tell apart. `--set focal_samples=0` skips this, and another count changes it.
+
 Change a tracking option with `--set KEY=VALUE`, as often as needed.
 `bin/track --help` lists the options and their defaults.
 
@@ -130,9 +139,44 @@ Open the clip in the Movie Clip Editor. In the toolbar on the left (press T to
 show it), open the Track tab and press Track and Solve in the Auto Track panel.
 To track a plate, press Open Plate in the same panel and choose its
 `plate.json`. The panel then shows the verdict, its reasons and the main numbers
-of the report, with the plate's rate, device and metadata focal for a plate. The
-scene gets the same camera as the `.blend` above. Blender does not save the file
-for you.
+of the report, with the rolling shutter readout and the focal range, and the
+plate's rate, device and metadata focal for a plate. The scene gets the same
+camera as the `.blend` above. Blender does not save the file for you.
+
+## Export the lens
+
+```sh
+bin/lens out/clip.blend --out lens/
+```
+
+The command takes the `.blend` that `bin/track` wrote and reads the lens its
+solve found: the distortion model, its coefficients, the focal length and the
+principal point. Square pixels only. Without `--out` the files go to a
+`clip-lens` folder next to the `.blend`. The `.blend` is not changed.
+
+- `lens/clip-undistort.exr` is the ST-map that undistorts the footage.
+- `lens/clip-redistort.exr` is the ST-map that distorts an undistorted image
+  back onto the footage.
+- `lens/clip-undistorted/` holds every frame of the clip undistorted, with the
+  same names and format.
+- `lens/clip-lens.json` is the report.
+
+The undistorted frames are larger than the footage, so that no pixel of it is
+lost. The canvas grows by the same number of pixels on the left and right, and
+on the top and bottom, so its centre stays the footage's centre. A CG render
+that matches it multiplies the resolution and the sensor width by the report's
+`factor`. The canvas outside the footage is transparent.
+
+The ST-maps are 32-bit float EXR in the convention Nuke's STMap node reads: red
+is x and green is y, from 0 to 1, from the bottom left corner. Each pixel holds
+where to read the input image. The undistort map has the canvas's size, and the
+redistort map the footage's.
+
+The clip must be an image sequence, such as a plate from `bin/ingest`. For a
+video file the command exits with status 2.
+
+[docs/reports.md](docs/reports.md#lens-report) lists what `clip-lens.json`
+holds.
 
 ## Drop cubes on a surface from a shell
 
@@ -179,50 +223,9 @@ last result.
 
 ## Read the report
 
-`verdict` is `good`, `usable` or `failed`. `reasons` says in plain words what
-lowered it, and `flags` names the same cases for scripts:
-
-- `frames_unsolved`: some frames have no camera.
-- `few_tracks`: a frame has fewer than 8 live tracks.
-- `little_parallax`: the camera mostly rotates, so depth is unreliable and a
-  tripod solve is the honest model. With the default `solver=auto` the tool then
-  runs a tripod solve.
-- `implausible_depth`: solved points sit at, near or behind the camera.
-- `high_error`: the average error is high.
-- `focal_disagrees`: the solved focal is more than 10% from the plate's metadata
-  focal.
-- `no_solve`: the solver found no camera path.
-
-`failed` means fewer than half the frames solved or a large error. The limits
-are in [`tracksolve/verdict.py`](tracksolve/verdict.py).
-
-The numbers behind the verdict:
-
-| Key                       | Meaning                                                                                                     |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `frames`                  | Frames solved, the total, and the unsolved frames.                                                          |
-| `error_px`                | Average, median and worst reprojection error of the tracks.                                                 |
-| `live_tracks`             | Tracks used on each frame, with the fewest and their frame.                                                 |
-| `focal_length_mm`         | The focal length the solve started from and the one it reached. `source` is `default`, `option` or `plate`. |
-| `focal_check`             | For a plate with a metadata focal: both focals, their ratio, the tolerance and whether they agree.          |
-| `plate`                   | For a plate: its report path, source, rate, device, lens and warnings.                                      |
-| `keyframes`               | The two frames the solve started from.                                                                      |
-| `parallax_px`             | The most parallax between two of nine frames spread over the clip.                                          |
-| `seeds`                   | Each start focal and keyframe pair tried, with its first and best error and focal.                          |
-| `rounds` and `best_round` | Each solve round of the winning seed, and the one kept.                                                     |
-| `tracks` and `detection`  | Tracks found at each detection, dropped as too short, and used.                                             |
-
-The surface report gives these in its `units`, `metres` or `solve units`:
-
-| Key             | Meaning                                                           |
-| --------------- | ----------------------------------------------------------------- |
-| `points`        | Tracks used for the fit, and tracks rejected as off the plane.    |
-| `residual`      | RMS and worst distance of the used tracks from the plane.         |
-| `camera_height` | Camera height above the surface: first, last, lowest and highest. |
-| `plane`         | The size and extent of the plane on the surface.                  |
-
-The drop report lists where each cube starts and where it is on the last frame.
-`resting` counts the cubes at rest on the surface.
+`verdict` is `good`, `usable` or `failed`, and `reasons` says in plain words
+what lowered it. [docs/reports.md](docs/reports.md) lists the flags and the keys
+of every report.
 
 ## Test
 

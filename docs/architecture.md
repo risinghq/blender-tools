@@ -19,18 +19,20 @@ package, `blender_tools`.
 
 `blender_tools` modules:
 
-| Module                                     | bpy | Role                                                                                                                               |
-| ------------------------------------------ | --- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| [`runner`](../blender_tools/runner.py)     | no  | Finds Blender and runs a script or module in it: on this host, in the Windows Blender from WSL, or on a fleet host. `bin/blender`. |
-| [`session`](../blender_tools/session.py)   | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                             |
-| [`job`](../blender_tools/job.py)           | no  | One step a shell command hands to Blender, its report, and the refusal rule.                                                       |
-| [`report`](../blender_tools/report.py)     | no  | Writes a report JSON.                                                                                                              |
-| [`sheet`](../blender_tools/sheet.py)       | yes | Contact sheets of rendered or drawn frames.                                                                                        |
-| [`window`](../blender_tools/window.py)     | yes | Finds and fills areas of a window, scrolls a region and takes a screenshot.                                                        |
-| [`fixtures`](../blender_tools/fixtures.py) | yes | Renders the synthetic test clips and their truth.                                                                                  |
-| [`ingest`](../blender_tools/ingest.py)     | no  | `bin/ingest`: footage to a plate, with ffprobe and ffmpeg.                                                                         |
-| [`plate`](../blender_tools/plate.py)       | no  | Reads a plate and what a solve takes from it: rate, first frame, start focal.                                                      |
-| [`install`](../blender_tools/install.py)   | no  | `bin/install`: adds the built repository to a Blender and installs or updates its extensions.                                      |
+| Module                                       | bpy | Role                                                                                                                               |
+| -------------------------------------------- | --- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| [`runner`](../blender_tools/runner.py)       | no  | Finds Blender and runs a script or module in it: on this host, in the Windows Blender from WSL, or on a fleet host. `bin/blender`. |
+| [`session`](../blender_tools/session.py)     | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                             |
+| [`job`](../blender_tools/job.py)             | no  | One step a shell command hands to Blender, its report, and the refusal rule.                                                       |
+| [`report`](../blender_tools/report.py)       | no  | Writes a report JSON.                                                                                                              |
+| [`sheet`](../blender_tools/sheet.py)         | yes | Contact sheets of rendered or drawn frames.                                                                                        |
+| [`window`](../blender_tools/window.py)       | yes | Finds and fills areas of a window, scrolls a region and takes a screenshot.                                                        |
+| [`fixtures`](../blender_tools/fixtures.py)   | yes | Renders the synthetic test clips and their truth: the solve set, and the shutter set with and without a rolling shutter.           |
+| [`lens`](../blender_tools/lens.py)           | no  | Blender's four distortion models as libmv applies them, projection through them, the overscan canvas and the ST-maps.              |
+| [`lens_maps`](../blender_tools/lens_maps.py) | yes | Reads a clip's lens, writes its ST-maps as float EXR and undistorts its image sequence. `bin/lens`.                                |
+| [`ingest`](../blender_tools/ingest.py)       | no  | `bin/ingest`: footage to a plate, with ffprobe and ffmpeg.                                                                         |
+| [`plate`](../blender_tools/plate.py)         | no  | Reads a plate and what a solve takes from it: rate, first frame, start focal.                                                      |
+| [`install`](../blender_tools/install.py)     | no  | `bin/install`: adds the built repository to a Blender and installs or updates its extensions.                                      |
 
 ## Running Blender
 
@@ -113,7 +115,7 @@ command, which syncs every repository, including the online one.
    needed in Blender.
 5. Add tests under `tests/`. A test that needs Blender gets it from
    `conftest.blender_binary()`, which skips without one. The rendered clips come
-   from the `clips` fixture.
+   from the `clips` fixture, and the shaking clips from `shutter_clips`.
 
 ## Plates
 
@@ -140,3 +142,47 @@ the camera, under `CLEAN_ERROR` (0.3 px) in
 [`tracksolve/solving.py`](../tracksolve/solving.py). Runs of one seed on real
 phone footage vary by about 0.1 px around 0.45 px, so a limit near there would
 stop on chance. Rendered clips reach about 0.2 px from the first seed.
+
+## After the solve
+
+Two checks read the kept solve before the verdict.
+
+[`tracksolve/shutter.py`](../tracksolve/shutter.py) estimates rolling shutter
+without solving again. A sensor that reads its rows over s frames puts a point
+that moves v pixels a frame s · r · v pixels from its global shutter place,
+where r is the row from -0.5 at the top to 0.5 at the bottom. The solve has
+already moved its cameras, points and lens to absorb what it can of that shift.
+So the module takes the skew r · v of every marker, removes its least squares
+fit by every camera, point and lens term of the solve, to first order, and fits
+the residual against what is left. The points are eliminated through their 3 × 3
+blocks, as in bundle adjustment, so the system has the size of the cameras. The
+velocity is a five point difference of the solved cameras' projections. The
+readout is the one global s, clamped to 0 to 1 frame, and the drop is measured
+on the mean marker distance, the solve's average error.
+
+[`solving.focal_curve`](../tracksolve/solving.py) solves the clip again with the
+focal fixed at `focal_samples` values, with the kept tracks and keyframes. Each
+solve starts the distortion at zero and refines it when `refine_k1` is on. A
+copy of the clip made before the first of these solves then replaces the clip,
+as the best round does. `verdict.focal_range` reads the curve.
+
+Both results are the solve's, so they go through `assess` with the rest of the
+numbers in [`tracksolve/verdict.py`](../tracksolve/verdict.py).
+
+## Lens maps
+
+`bin/lens` reads the solved clip's tracking camera into a
+[`Lens`](../blender_tools/lens.py), which applies the model in pixels with
+Blender's conventions: x right and y up from the bottom left corner. Distortion
+is the model's closed form. Undistortion is a vectorised Newton solve, except
+for the Nuke model, whose closed form runs the other way. The canvas pad is the
+furthest the undistorted border reaches past the frame, rounded up, the same on
+opposite sides.
+
+The maps sample at pixel centres. The undistort map holds, for each canvas
+pixel, the distorted source position; the redistort map, for each source pixel,
+the undistorted canvas position. `lens.sample` reads an image through a map with
+bilinear filtering, as Nuke's STMap node does, and `lens.round_trip` measures
+the pair. [`lens_maps`](../blender_tools/lens_maps.py) writes the EXRs through
+Blender's own image writer in the `Non-Color` colour space, so the stored values
+are the map's, and undistorts each frame with the same `sample`.

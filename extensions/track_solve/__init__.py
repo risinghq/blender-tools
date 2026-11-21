@@ -12,7 +12,7 @@ from .tracksolve import track_clip
 from .tracksolve.densify import densify, densify_refusal
 from .tracksolve.drop import drop_cubes, drop_refusal
 from .tracksolve.insert import compositor, insert_refusal, load_insert
-from .tracksolve.lengths import PRESETS
+from .tracksolve.lengths import PRESETS, RECTANGLES
 from .tracksolve.pipeline import REPORT_KEY
 from .tracksolve.planar import DEFAULT_NAME, inserts, planar_refusal, planar_track
 from .tracksolve.planar import stored as planar_stored
@@ -32,6 +32,9 @@ from .tracksolve.surface import (
     find_refusal,
     find_surface,
     pick_surface,
+    rectangle_clicks,
+    rectangle_refusal,
+    rectangle_surface,
     scale_refusal,
     selected_tracks,
     set_scale,
@@ -41,6 +44,7 @@ from .tracksolve.surface import (
 )
 
 CUSTOM = "custom"
+RECTANGLE = "rectangle"
 
 VERDICT_ICONS = {"good": "CHECKMARK", "usable": "INFO", "failed": "ERROR"}
 CORNER_COLOUR = (1.0, 0.75, 0.1, 1.0)
@@ -97,6 +101,19 @@ class TRACKSOLVE_OT_track(bpy.types.Operator):
     def poll(cls, context):
         clip = getattr(context.space_data, "clip", None)
         return clip is not None and clip.source in {"MOVIE", "SEQUENCE"}
+
+    def invoke(self, context, event):
+        if not context.space_data.clip.tracking.objects.active.reconstruction.is_valid:
+            return self.execute(context)
+        return context.window_manager.invoke_confirm(
+            self,
+            event,
+            title="Solve the clip again?",
+            message="The clip is solved. A new solve replaces its tracks, camera, surface, "
+            "scale and cubes",
+            confirm_text="Track and Solve Again",
+            icon="WARNING",
+        )
 
     def execute(self, context):
         clip = context.space_data.clip
@@ -272,6 +289,21 @@ def _sheet_check(settings):
     return settings.sheet_check and preset is not None and PRESETS[preset][2] is not None
 
 
+def _rect_size(settings):
+    if settings.rect_preset == CUSTOM:
+        return tuple(settings.rect_size)
+    return RECTANGLES[settings.rect_preset][1:]
+
+
+def _rectangle_lines(context, frame, pixels):
+    s = context.scene.tracksolve
+    size = _rect_size(s)
+    preset = None if s.rect_preset == CUSTOM else s.rect_preset
+    clicks = rectangle_clicks(context.scene, frame, pixels, size)
+    done = rectangle_surface(context.scene, _clip(context), clicks, size, preset)
+    return [*scale_lines(done["scale"]), *surface_lines(done["surface"])]
+
+
 class TRACKSOLVE_OT_click_scale(bpy.types.Operator):
     """Click 2 points on the surface in the footage; the scene is scaled so they are Length apart"""
 
@@ -294,9 +326,21 @@ class TRACKSOLVE_OT_click_scale(bpy.types.Operator):
     def poll(cls, context):
         reason = _solved_refusal(context)
         if reason is None:
-            length = context.scene.tracksolve.scale_length
-            reason = clicked_refusal(context.scene, _clip(context), length)
+            s = context.scene.tracksolve
+            if s.click_shape == RECTANGLE:
+                reason = rectangle_refusal(context.scene, _clip(context), None, _rect_size(s))
+            else:
+                reason = clicked_refusal(context.scene, _clip(context), s.scale_length)
         return _allowed(cls, reason)
+
+    @classmethod
+    def description(cls, context, properties):
+        if context.scene.tracksolve.click_shape == RECTANGLE:
+            return (
+                "Click the 4 corners of the rectangle in order around it; the surface's tilt "
+                "and the scale are fitted to it, with the corners clicked before on other frames"
+            )
+        return cls.__doc__
 
     def invoke(self, context, event):
         self.area = context.area
@@ -304,18 +348,21 @@ class TRACKSOLVE_OT_click_scale(bpy.types.Operator):
         self.space = context.space_data
         self.pivot = self.space.pivot_point
         self.space.pivot_point = "CURSOR"
-        self.needed = 4 if _sheet_check(context.scene.tracksolve) else 2
+        s = context.scene.tracksolve
+        self.needed = 4 if s.click_shape == RECTANGLE or _sheet_check(s) else 2
         self.points.clear()
         context.window_manager.modal_handler_add(self)
-        self._prompt()
+        self._prompt(context)
         return {"RUNNING_MODAL"}
 
-    def _prompt(self):
-        what = "point" if len(self.points) < 2 else "other sheet corner"
-        self.area.header_text_set(
-            f"Scale: click {what} {len(self.points) + 1} of {self.needed} "
-            "on the surface. Esc cancels"
-        )
+    def _prompt(self, context):
+        n = len(self.points) + 1
+        if context.scene.tracksolve.click_shape == RECTANGLE:
+            text = f"Rectangle: click corner {n} of 4, in order around it"
+        else:
+            what = "point" if n <= 2 else "other sheet corner"
+            text = f"Scale: click {what} {n} of {self.needed} on the surface"
+        self.area.header_text_set(f"{text}. Esc cancels")
 
     def _over_footage(self, event):
         r = self.region
@@ -344,13 +391,15 @@ class TRACKSOLVE_OT_click_scale(bpy.types.Operator):
             return {"PASS_THROUGH"}
         self._clicked(context)
         if len(self.points) < self.needed:
-            self._prompt()
+            self._prompt(context)
             return {"RUNNING_MODAL"}
         return self._end(context, self.execute(context))
 
     def execute(self, context):
         s = context.scene.tracksolve
         pixels = [tuple(p.co) for p in self.points]
+        if s.click_shape == RECTANGLE:
+            return _run(self, context, lambda: _rectangle_lines(context, self.frame, pixels))
         return _run(
             self,
             context,
@@ -544,6 +593,35 @@ class TRACKSOLVE_settings(bpy.types.PropertyGroup):
         min=0.0,
         precision=4,
         update=_length_changed,
+    )
+    click_shape: bpy.props.EnumProperty(
+        name="Click",
+        description="What Click takes on a frame of the footage",
+        items=[
+            ("points", "2 Points", "2 points a known length apart scale the scene"),
+            (
+                RECTANGLE,
+                "Rectangle",
+                "The 4 corners of a rectangle of known size on the surface fit the surface's "
+                "tilt and the scale together",
+            ),
+        ],
+        default="points",
+    )
+    rect_preset: bpy.props.EnumProperty(
+        name="Rectangle",
+        description="The rectangle's size: a sheet's, a card's, or custom sides",
+        items=[(key, label, f"{w} x {h} m") for key, (label, w, h) in RECTANGLES.items()]
+        + [(CUSTOM, "Custom", "Type its sides")],
+        default="a4",
+    )
+    rect_size: bpy.props.FloatVectorProperty(
+        name="Sides",
+        description="The custom rectangle's sides, in metres",
+        size=2,
+        default=(0.297, 0.21),
+        min=0.0,
+        precision=4,
     )
     sheet_check: bpy.props.BoolProperty(
         name="Sheet Check",
@@ -739,14 +817,26 @@ class TRACKSOLVE_PT_scale(_Section, bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         s = context.scene.tracksolve
-        col = layout.column(align=True)
-        col.prop(s, "scale_preset", text="")
-        col.prop(s, "scale_length", text="Length (m)")
-        if _preset(s) and PRESETS[_preset(s)][2]:
-            layout.prop(s, "sheet_check")
-        row = layout.row(align=True)
-        row.operator(TRACKSOLVE_OT_set_scale.bl_idname, icon="DRIVER_DISTANCE")
-        row.operator(TRACKSOLVE_OT_click_scale.bl_idname, icon="RESTRICT_SELECT_OFF")
+        layout.row().prop(s, "click_shape", expand=True)
+        if s.click_shape == RECTANGLE:
+            col = layout.column(align=True)
+            col.prop(s, "rect_preset", text="")
+            if s.rect_preset == CUSTOM:
+                col.prop(s, "rect_size", text="")
+            layout.operator(
+                TRACKSOLVE_OT_click_scale.bl_idname,
+                text="Click 4 Corners",
+                icon="RESTRICT_SELECT_OFF",
+            )
+        else:
+            col = layout.column(align=True)
+            col.prop(s, "scale_preset", text="")
+            col.prop(s, "scale_length", text="Length (m)")
+            if _preset(s) and PRESETS[_preset(s)][2]:
+                layout.prop(s, "sheet_check")
+            row = layout.row(align=True)
+            row.operator(TRACKSOLVE_OT_set_scale.bl_idname, icon="DRIVER_DISTANCE")
+            row.operator(TRACKSOLVE_OT_click_scale.bl_idname, icon="RESTRICT_SELECT_OFF")
         scale = stored(context.scene, SCALE_KEY)
         if scale:
             _result(layout, context, scale_lines(scale))

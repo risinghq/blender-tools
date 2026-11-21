@@ -3,7 +3,9 @@
 bin/install [--windows] [--repo DIR] [--user DIR]
 
 Adds the repository to Blender once, under the module blender_tools, then
-installs the extensions it lacks and updates the ones it has. The Windows
+installs the extensions it lacks and replaces the ones of another build.
+A blender_tools repository whose file:// path is gone is pointed at this
+one; one whose path is there belongs to another checkout. The Windows
 Blender reads the repository from a copy under its own temp folder, at a
 C:\\ path. An extension with the same id installed from another
 repository, such as an earlier install from disk, is removed first: two
@@ -17,6 +19,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
+from urllib.parse import unquote, urlsplit
 
 from .job import REFUSED
 from .runner import ROOT, binary, is_windows
@@ -43,6 +46,14 @@ print(MARKER + json.dumps({
         for r in repos
     ],
 }))
+"""
+REPOINT_SCRIPT = """
+import bpy
+prefs = bpy.context.preferences
+repo = next(r for r in prefs.extensions.repos if r.module == {module!r})
+repo.remote_url = {url!r}
+prefs.is_dirty = True
+bpy.ops.wm.save_userpref()
 """
 
 
@@ -85,17 +96,38 @@ def state(blender, env):
     return json.loads(line[len(STATE) :])
 
 
+def url_path(url, blender):
+    """The path on this host a file:// URL names for blender, or None for
+    another kind of URL."""
+    parts = urlsplit(url)
+    if parts.scheme != "file":
+        return None
+    path = unquote(parts.path)
+    if is_windows(blender):
+        return Path(_wsl("-u", PureWindowsPath(path.lstrip("/"))))
+    return Path(path)
+
+
+def repoint(blender, url, env):
+    """Point blender's repository MODULE at url and save the preferences."""
+    expr = REPOINT_SCRIPT.format(module=MODULE, url=url)
+    _blender(blender, ["--python-exit-code", "1", "--python-expr", expr], env)
+
+
 def extension(blender, *args, env):
     _blender(blender, ["--command", "extension", *args], env)
 
 
 def install(blender, repo, env):
     """Add repo to blender when missing, then install each of its extensions
-    that is missing or older. Returns the actions taken.
+    whose installed version differs. Returns the actions taken.
 
     The Windows Blender reads a copy of repo under its own temp folder.
-    An older extension is removed and installed again, not updated with
-    Blender's update command, which syncs and updates every repository.
+    A repository MODULE that reads a file:// path that is gone is pointed
+    at repo; one that reads a path that is there is another checkout's, and
+    the install is refused. An extension of another version is removed and
+    installed again, not updated with Blender's update command, which syncs
+    and updates every repository.
     """
     index = json.loads((repo / "index.json").read_text())["data"]
     versions = {p["id"]: p["version"] for p in index}
@@ -106,12 +138,25 @@ def install(blender, repo, env):
         repo = Path(_wsl("-u", current["temp"])) / "blender-tools" / "repository"
     url = file_url(repo / "index.json", blender)
     ours = next((r for r in repos if r["url"] == url), None)
-    if ours is None and any(r["module"] == MODULE for r in repos):
-        refuse(f"Blender has a repository {MODULE} with another URL than {url}")
+    stale = None
+    if ours is None:
+        stale = next((r for r in repos if r["module"] == MODULE), None)
+    if stale is not None:
+        other = url_path(stale["url"], blender)
+        if other is None or other.exists():
+            refuse(
+                f"Blender's repository {MODULE} reads {stale['url']}, another build than "
+                f"{url}: remove it in Preferences > Get Extensions > Repositories, or "
+                "install from the checkout it reads"
+            )
     if repo != source:
         shutil.rmtree(repo, ignore_errors=True)
         shutil.copytree(source, repo)
     done = []
+    if stale is not None:
+        repoint(blender, url, env)
+        done.append(f"repointed repository {MODULE} from {stale['url']}, gone, to {url}")
+        ours = stale
     if ours is None:
         extension(blender, "repo-add", "--name", NAME, "--url", url, MODULE, env=env)
         done.append(f"added repository {MODULE} at {url}")

@@ -13,6 +13,16 @@ r * v with every direction the solve could move its projections in
 projected out, to first order. The points are eliminated through their
 3 x 3 blocks, as bundle adjustment does, so the solve stays the size of
 the cameras.
+
+Turning, moving or scaling every camera and point together changes no
+projection, so the cameras' system has SIMILARITY directions it cannot
+fix, with eigenvalues under 1e-10 of the largest. The system is solved by
+its symmetric eigendecomposition, leaving out those SIMILARITY smallest
+eigenvalues always and any other under GAUGE of the largest. A least
+squares solve by numpy's lstsq gets the smallest singular values of some
+such systems wrong by orders of magnitude, counts a gauge direction as
+fixed, and fits the skew with cameras moved by 1e13, which leaves no
+readout to find.
 """
 
 import dataclasses
@@ -23,6 +33,7 @@ MIN_POINTS = 8
 STEP = 1e-4
 MAX_READOUT = 1.0
 GAUGE = 1e-9
+SIMILARITY = 7
 
 
 def _offset(camera, axis, step, depth):
@@ -111,7 +122,10 @@ def _unexplained(frames, cameras_count, intrinsic_count, point_count):
     b_d = np.einsum("cpk,pkl->cpl", b, d_inv)
     schur = a - np.einsum("cpl,dpl->cd", b_d, b)
     rhs = bc - np.einsum("cpl,pl->c", b_d, bp)
-    c = np.linalg.lstsq(schur, rhs, rcond=GAUGE)[0]
+    values, vectors = np.linalg.eigh((schur + schur.T) / 2)
+    kept = values > GAUGE * values[-1]
+    kept[:SIMILARITY] = False
+    c = vectors[:, kept] @ ((vectors[:, kept].T @ rhs) / values[kept])
     p = np.einsum("pkl,pl->pk", d_inv, bp - np.einsum("cpk,c->pk", b, c))
     return [
         skew

@@ -37,6 +37,23 @@ def scale_lines(scale):
     ]
 
 
+def lens_lines(report):
+    lens = report["lens"]
+    over = report["overscan"]
+    width, height = lens["size"]
+    canvas_width, canvas_height = over["size"]
+    terms = ", ".join(f"{k} {_n(v)}" for k, v in lens["coefficients"].items())
+    trip = report["round_trip_px"]
+    return [
+        f"Lens: {lens['model'].lower()}, {terms}",
+        f"Focal: {_n(lens['focal_px'])} px, {_n(lens['focal_mm'])} mm "
+        f"on {_n(lens['sensor_width_mm'])} mm",
+        f"Overscan: {width}x{height} to {canvas_width}x{canvas_height}, "
+        f"{over['pad_px'][0]} and {over['pad_px'][1]} px each side",
+        f"Round trip: {trip['rms']:.2g} px RMS, worst {trip['worst']:.2g} px",
+    ]
+
+
 def drop_lines(drop):
     unit = _unit(drop)
     lines = [

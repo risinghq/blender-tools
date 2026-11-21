@@ -1,6 +1,6 @@
-"""bin/surface, bin/scale, bin/drop and bin/preview: the steps after the
-solve, run in headless Blender on the .blend bin/track wrote. Plain
-Python, no bpy."""
+"""bin/surface, bin/scale, bin/drop, bin/preview and bin/lens: the steps
+after the solve, run in headless Blender on the .blend bin/track wrote.
+Plain Python, no bpy."""
 
 import argparse
 from pathlib import Path
@@ -45,6 +45,16 @@ def _preview(parser):
         parser.add_argument(f"--{key}", type=type(value), default=value, help=f"default {value}")
 
 
+def _lens(parser):
+    parser.description = (
+        "Write the solved lens as ST-maps that undistort and redistort, the clip "
+        "undistorted onto a canvas that holds every pixel, and a report."
+    )
+    parser.add_argument(
+        "--out", type=Path, help="output folder (default: BLEND-lens next to the .blend)"
+    )
+
+
 STEPS = {
     "surface": (_surface, ("report", "-surface.json")),
     "scale": (_scale, ("report", "-scale.json")),
@@ -54,6 +64,13 @@ STEPS = {
         ("report", "-preview.json"),
         ("video", "-preview.mp4"),
         ("sheet", "-preview.png"),
+    ),
+    "lens": (
+        _lens,
+        ("report", "-lens.json"),
+        ("undistort", "-undistort.exr"),
+        ("redistort", "-redistort.exr"),
+        ("plate", "-undistorted"),
     ),
 }
 
@@ -65,11 +82,18 @@ def arguments(name, argv):
     args = vars(parser.parse_args(argv))
     if name == "surface" and bool(args["tracks"]) == args["find"]:
         parser.error("name 3 or more tracks, or pass --find")
-    return args.pop("blend").resolve(), args
+    blend = args.pop("blend").resolve()
+    if "out" in args:
+        args["out"] = (args["out"] or blend.with_name(f"{blend.stem}-{name}")).resolve()
+    return blend, args
 
 
 def job(name, blend, args, blender):
-    files = {kind: blend.with_name(blend.stem + ext) for kind, ext in STEPS[name][1:]}
+    """The job spec and the files it writes: beside blend, or in the
+    folder args["out"] names."""
+    folder = args.pop("out", blend.parent)
+    folder.mkdir(parents=True, exist_ok=True)
+    files = {kind: folder / (blend.stem + ext) for kind, ext in STEPS[name][1:]}
     spec = {"command": name, **args}
     spec.update({kind: host_path(path, blender) for kind, path in files.items()})
     return spec, files

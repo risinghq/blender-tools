@@ -5,6 +5,7 @@ job whose JSON names the command and holds its arguments and output paths.
 import bpy
 
 from blender_tools.job import main, refuse, say
+from blender_tools.lens_maps import write_lens
 
 from .drop import drop_cubes
 from .editor import save_blend
@@ -12,7 +13,7 @@ from .pipeline import track_clip
 from .render import preview
 from .scene import FOUND_KEY, SURFACE_KEY, stored
 from .sheet import contact_sheet, track_labels
-from .summary import drop_lines, found_lines, scale_lines, surface_lines
+from .summary import drop_lines, found_lines, lens_lines, scale_lines, surface_lines
 from .surface import find_surface, set_scale, set_surface
 
 
@@ -68,6 +69,14 @@ def drop(job):
     return report
 
 
+def lens(job):
+    _, clip = _solved()
+    report = write_lens(clip, job)
+    for line in lens_lines(report):
+        say(line)
+    return report
+
+
 def preview_step(job):
     scene, clip = _solved()
     frames = preview(scene, job["video"], job["sheet"], job["samples"], job["percentage"])
@@ -90,6 +99,7 @@ COMMANDS = {
     "scale": scale,
     "drop": drop,
     "preview": preview_step,
+    "lens": lens,
 }
 
 if __name__ == "__main__":

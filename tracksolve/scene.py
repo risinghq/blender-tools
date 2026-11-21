@@ -11,6 +11,7 @@ ROLE_KEY = "tracksolve_role"
 SURFACE_KEY = "tracksolve_surface"
 FOUND_KEY = "tracksolve_found"
 SCALE_KEY = "tracksolve_scale"
+POINTS_KEY = "tracksolve_points"
 DROP_KEY = "tracksolve_drop"
 ORIGIN = "origin"
 SURFACE = "surface"
@@ -145,3 +146,33 @@ def lens(clip):
     """The clip camera's focal length and principal point in pixels."""
     tc = clip.tracking.camera
     return Lens(tc.focal_length_pixels, tuple(tc.principal_point_pixels), tuple(clip.size))
+
+
+def solved_points(scene, clip):
+    """{track name: point in the solve's space} of every track the solve
+    gave a bundle and every track Densify placed."""
+    tracks = clip.tracking.tracks
+    points = {t.name: np.array(t.bundle) for t in tracks if t.has_bundle}
+    added = stored(scene, POINTS_KEY) or {}
+    points.update({n: np.array(p) for n, p in added.items() if n in tracks})
+    return points
+
+
+def marker_pixels(clip, name):
+    """{frame: pixel, origin bottom left} of each live marker of the track."""
+    size = np.array(clip.size, float)
+    track = clip.tracking.tracks[name]
+    return {m.frame: np.array(m.co) * size for m in track.markers if not m.mute}
+
+
+def sightings(clip, names, every=2):
+    """(eyes, index): the solved camera's position on every every-th frame
+    that sees each track named, and that track's index in names."""
+    cameras = reconstructed_cameras(clip)
+    eyes, index = [], []
+    for i, name in enumerate(names):
+        frames = sorted(f for f in marker_pixels(clip, name) if f in cameras)
+        for frame in frames[::every]:
+            eyes.append(cameras[frame][:3, 3])
+            index.append(i)
+    return np.array(eyes, float).reshape(-1, 3), np.array(index, int)

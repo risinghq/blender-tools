@@ -12,6 +12,7 @@ from blender_tools.lens_maps import write_lens
 
 from . import insert as inserts
 from . import planar as planars
+from .densify import densify
 from .drop import drop_cubes
 from .editor import save_blend
 from .pipeline import track_clip
@@ -19,6 +20,7 @@ from .render import preview
 from .scene import FOUND_KEY, SURFACE_KEY, load_clip, match_scene, stored
 from .sheet import contact_sheet, track_labels
 from .summary import (
+    densify_lines,
     drop_lines,
     found_lines,
     lens_lines,
@@ -26,7 +28,7 @@ from .summary import (
     scale_lines,
     surface_lines,
 )
-from .surface import find_surface, set_scale, set_surface
+from .surface import clicked_scale, find_surface, set_scale, set_surface
 
 
 def _solved():
@@ -53,19 +55,42 @@ def track(job):
 def surface(job):
     scene, clip = _solved()
     names = job["tracks"]
+    ranked = None
     if job["find"]:
-        names = find_surface(scene, clip)
-        say(found_lines(stored(scene, FOUND_KEY))[0])
-    report = set_surface(scene, clip, names)
+        pick = job.get("pick")
+        names = find_surface(scene, clip, None if pick is None else pick - 1)
+        ranked = stored(scene, FOUND_KEY)
+        for line in found_lines(ranked):
+            say(line)
+    report = set_surface(scene, clip, names) if names else stored(scene, SURFACE_KEY)
+    densified = None
+    if job.get("densify"):
+        densified, report = densify(scene, clip, log=say)
+        say(densify_lines(densified))
     for line in surface_lines(report):
         say(line)
     save_blend(bpy.data.filepath)
-    return {**report, "found": job["find"]}
+    return {**report, "found": job["find"], "ranked": ranked, "densify": densified}
+
+
+def _bottom_left(clip, points):
+    return [(x, clip.size[1] - y) for x, y in points or ()]
 
 
 def scale(job):
     scene, clip = _solved()
-    report = set_scale(scene, clip, [job["first"], job["second"]], job["length"])
+    if job.get("points"):
+        report = clicked_scale(
+            scene,
+            clip,
+            job["frame"],
+            _bottom_left(clip, job["points"]),
+            job.get("length"),
+            job.get("preset"),
+            _bottom_left(clip, job.get("corners")),
+        )
+    else:
+        report = set_scale(scene, clip, [job["first"], job["second"]], job["length"])
     for line in scale_lines(report):
         say(line)
     save_blend(bpy.data.filepath)

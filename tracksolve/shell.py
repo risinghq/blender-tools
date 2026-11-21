@@ -8,6 +8,8 @@ from pathlib import Path
 from blender_tools import job as jobs
 from blender_tools.runner import binary, host_path
 
+from .lengths import PRESETS
+
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
 PREVIEW_DEFAULTS = {"samples": 16, "percentage": 50}
 
@@ -19,15 +21,69 @@ def _surface(parser):
     )
     parser.add_argument("tracks", nargs="*", help="3 or more track names on the surface")
     parser.add_argument(
-        "--find", action="store_true", help="use the tracks of the largest plane found"
+        "--find",
+        action="store_true",
+        help="rank the planes among the solved points and use the largest floor-like one",
+    )
+    parser.add_argument(
+        "--pick", type=int, metavar="N", help="with --find, use plane N of the ranked list"
+    )
+    parser.add_argument(
+        "--densify",
+        action="store_true",
+        help="then track more features inside the surface and add those on its plane",
     )
 
 
+def _point(text):
+    try:
+        x, y = (float(v) for v in text.split(","))
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"{text!r} is not x,y") from e
+    return [x, y]
+
+
 def _scale(parser):
-    parser.description = "Scale the scene so two tracks are a real length apart."
-    parser.add_argument("first", help="track name")
-    parser.add_argument("second", help="track name")
-    parser.add_argument("length", type=float, help="the real distance between them in metres")
+    parser.description = (
+        "Scale the scene so two tracks, or two points clicked on a frame, are a real length apart."
+    )
+    parser.add_argument("first", nargs="?", help="track name")
+    parser.add_argument("second", nargs="?", help="track name")
+    parser.add_argument(
+        "length", nargs="?", type=float, help="the real distance between them in metres"
+    )
+    parser.add_argument("--frame", type=int, help="the frame the points are on")
+    parser.add_argument(
+        "--points",
+        nargs=2,
+        type=_point,
+        metavar="X,Y",
+        help="two points in pixels from the frame's top left, cast onto the surface",
+    )
+    parser.add_argument(
+        "--length", dest="real", type=float, metavar="METRES", help="their real distance"
+    )
+    parser.add_argument("--preset", choices=list(PRESETS), help="a known length")
+    parser.add_argument(
+        "--corners",
+        nargs=2,
+        type=_point,
+        metavar="X,Y",
+        help="the sheet's other two corners, to check its sides against the preset's sheet",
+    )
+
+
+def _scale_error(args):
+    by_tracks = args["first"] is not None
+    if by_tracks:
+        if args["length"] is None or args["points"] or args["frame"] is not None:
+            return "name 2 tracks and their length, or pass --frame and --points"
+        return None
+    if args["points"] is None or args["frame"] is None:
+        return "name 2 tracks and their length, or pass --frame and --points"
+    if (args["real"] is None) == (args["preset"] is None):
+        return "with --points, pass --length or --preset"
+    return None
 
 
 def _drop(parser):
@@ -80,8 +136,21 @@ def arguments(name, argv):
     parser.add_argument("blend", type=Path, help="the solved .blend bin/track wrote")
     STEPS[name][0](parser)
     args = vars(parser.parse_args(argv))
-    if name == "surface" and bool(args["tracks"]) == args["find"]:
-        parser.error("name 3 or more tracks, or pass --find")
+    if name == "surface":
+        if args["tracks"] and args["find"]:
+            parser.error("name 3 or more tracks, or pass --find")
+        if not (args["tracks"] or args["find"] or args["densify"]):
+            parser.error("name 3 or more tracks, or pass --find or --densify")
+        if args["pick"] is not None and not args["find"]:
+            parser.error("--pick picks from the planes --find ranks")
+    if name == "scale":
+        error = _scale_error(args)
+        if error:
+            parser.error(error)
+        if args["first"] is None:
+            args["length"] = args.pop("real")
+        else:
+            args.pop("real")
     blend = args.pop("blend").resolve()
     if "out" in args:
         args["out"] = (args["out"] or blend.with_name(f"{blend.stem}-{name}")).resolve()

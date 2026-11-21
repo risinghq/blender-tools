@@ -12,11 +12,30 @@ def _n(value):
     return f"{value:.4g}"
 
 
+def plane_line(index, plane, picked=False):
+    mark = "*" if picked else " "
+    return (
+        f"{mark}{index + 1}. {plane['facing']}: {plane['points']} points, "
+        f"RMS {_n(plane['rms'])}, area {_n(plane['area'])}, tilt {plane['tilt_deg']:.0f} deg"
+    )
+
+
 def found_lines(found):
+    pick = found["pick"]
     return [
-        f"{found['found']} of {found['solved']} solved tracks lie on one plane",
-        "They are selected: check them, then Set Surface",
+        f"{found['found']} of {found['solved']} solved tracks lie on plane {pick + 1} "
+        f"of {len(found['planes'])}",
+        *(plane_line(i, p, i == pick) for i, p in enumerate(found["planes"])),
+        "Its tracks are selected: check them, then Set Surface",
     ]
+
+
+def densify_lines(densify):
+    return (
+        f"Densify: {densify['added']} of {densify['detected']} new features lie on the surface, "
+        f"{densify['points_before']} to {densify['points_after']} points, "
+        f"RMS {_n(densify['rms_before'])} to {_n(densify['rms_after'])} solve units"
+    )
 
 
 def surface_lines(surface):
@@ -33,10 +52,22 @@ def surface_lines(surface):
 
 
 def scale_lines(scale):
-    return [
-        f"Metric: {scale['tracks'][0]} to {scale['tracks'][1]} is {_n(scale['length_m'])} m",
+    length = _n(scale["length_m"])
+    if scale["tracks"]:
+        metric = f"{scale['tracks'][0]} to {scale['tracks'][1]} is {length} m"
+    else:
+        metric = f"the 2 points clicked on frame {scale['frame']} are {length} m apart"
+    lines = [
+        f"Metric: {metric}",
         f"1 solve unit = {_n(scale['factor'])} m",
     ]
+    check = scale.get("sheet_check")
+    if check:
+        lines.append(
+            f"Sheet sides: long {_n(check['long_m'])} m ({check['long_error']:+.1%}), "
+            f"short {_n(check['short_m'])} m ({check['short_error']:+.1%})"
+        )
+    return lines
 
 
 def lens_lines(report):

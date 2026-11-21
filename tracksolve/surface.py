@@ -11,17 +11,22 @@ import numpy as np
 from mathutils import Matrix
 from mathutils.geometry import convex_hull_2d
 
-from . import plane
+from blender_tools.lens_maps import clip_lens
+
+from . import lengths, plane, rays
 from .drop import clear_drop
 from .scene import (
     FOUND_KEY,
     ORIGIN,
+    POINTS_KEY,
     SCALE_KEY,
     SURFACE,
     SURFACE_KEY,
     camera_matrices,
     camera_refusal,
     reconstructed_cameras,
+    sightings,
+    solved_points,
     solver_camera,
     store,
     stored,
@@ -48,13 +53,14 @@ def selected_tracks(clip):
     return [t.name for t in clip.tracking.tracks if t.select]
 
 
-def _unusable(clip, names):
+def _unusable(scene, clip, names):
     """Why the tracks named cannot be measured, or None."""
     tracks = clip.tracking.tracks
     unknown = [n for n in names if n not in tracks]
     if unknown:
         return f"no track named {', '.join(unknown)}"
-    unsolved = [n for n in names if not tracks[n].has_bundle]
+    solved = solved_points(scene, clip)
+    unsolved = [n for n in names if n not in solved]
     if unsolved:
         shown = ", ".join(unsolved[:3]) + (" and more" if len(unsolved) > 3 else "")
         return f"{len(unsolved)} of the tracks have no solved point: {shown}"
@@ -68,7 +74,7 @@ def surface_refusal(scene, clip, names):
         return reason
     if len(names) < plane.MIN_POINTS:
         return f"Select {plane.MIN_POINTS} or more tracks on the surface ({len(names)} selected)"
-    return _unusable(clip, names)
+    return _unusable(scene, clip, names)
 
 
 def scale_refusal(scene, clip, names, length):
@@ -80,7 +86,7 @@ def scale_refusal(scene, clip, names, length):
         return f"Select exactly 2 tracks ({len(names)} selected)"
     if length <= 0:
         return "Enter the real length between the 2 tracks, above 0"
-    return _unusable(clip, names)
+    return _unusable(scene, clip, names)
 
 
 def find_refusal(clip):
@@ -90,26 +96,96 @@ def find_refusal(clip):
     return None
 
 
-def _bundles(clip, names):
-    return np.array([tuple(clip.tracking.tracks[n].bundle) for n in names])
+def _points(scene, clip, names):
+    solved = solved_points(scene, clip)
+    return np.array([solved[n] for n in names])
 
 
-def find_surface(scene, clip):
-    """Select the tracks on the plane that holds the most solved points.
+def _area(flat):
+    ring = flat[convex_hull_2d(flat.tolist())]
+    x, y = ring[:, 0], ring[:, 1]
+    return float(abs(x @ np.roll(y, -1) - y @ np.roll(x, -1)) / 2)
 
-    Returns the names and stores a short result for the panel.
+
+def _ranked(names, points, planes):
+    rows = []
+    for p in planes:
+        inliers = p["inliers"]
+        flat = (points[inliers] - p["centroid"]) @ p["axes"][:2].T
+        rows.append(
+            {
+                "tracks": [n for n, i in zip(names, inliers, strict=True) if i],
+                "points": int(inliers.sum()),
+                "rms": round(p["rms"], 6),
+                "area": round(_area(flat), 6),
+                "facing": p["facing"],
+                "tilt_deg": round(p["tilt_deg"], 1),
+                "roll_deg": round(p["roll_deg"], 1),
+            }
+        )
+    return rows
+
+
+def find_surface(scene, clip, pick=None):
+    """Rank the planes among the solved points and select the tracks of the
+    plane at index pick, from 0, or by default of the floor-like plane with
+    the most points.
+
+    Returns the names and stores the ranked planes for the panel. Their RMS
+    and area are in solve units.
     """
     reason = find_refusal(clip)
     if reason:
         raise ValueError(reason)
-    names = [t.name for t in clip.tracking.tracks if t.has_bundle]
-    points = _bundles(clip, names)
-    eyes = [m[:3, 3] for m in reconstructed_cameras(clip).values()]
-    found = plane.ransac_plane(points, plane.find_threshold(points, eyes))
-    chosen = [n for n, f in zip(names, found, strict=True) if f]
+    solved = solved_points(scene, clip)
+    names = list(solved)
+    points = np.array([solved[n] for n in names])
+    cameras = list(reconstructed_cameras(clip).values())
+    threshold = plane.find_threshold(points, [m[:3, 3] for m in cameras])
+    planes = plane.ranked_planes(points, threshold, sightings(clip, names), cameras)
+    if not planes:
+        raise ValueError(
+            f"no plane holds {plane.MIN_PLANE_POINTS} or more solved tracks: "
+            "select the tracks on the surface by hand"
+        )
+    found = {
+        "solved": len(names),
+        "threshold": threshold,
+        "planes": _ranked(names, points, planes),
+        "default": plane.default_pick(planes),
+    }
+    index = found["default"] if pick is None else pick
+    reason = _pick_refusal(found, index)
+    if reason:
+        raise ValueError(reason)
+    return _pick(scene, clip, found, index)
+
+
+def _pick(scene, clip, found, index):
+    chosen = found["planes"][index]["tracks"]
+    found.update({"pick": index, "tracks": chosen, "found": len(chosen)})
     select_tracks(clip, chosen)
-    store(scene, FOUND_KEY, {"tracks": chosen, "found": len(chosen), "solved": len(names)})
+    store(scene, FOUND_KEY, found)
     return chosen
+
+
+def _pick_refusal(found, index):
+    if not found or "planes" not in found:
+        return "Find the surface first"
+    count = len(found["planes"])
+    if not 0 <= index < count:
+        return f"pick a plane from 1 to {count}, not {index + 1}"
+    return None
+
+
+def pick_surface(scene, clip, index):
+    """Select the tracks of the ranked plane at index, from 0, of the last
+    Find Surface."""
+    found = stored(scene, FOUND_KEY)
+    reason = _pick_refusal(found, index)
+    if reason:
+        raise ValueError(reason)
+    return _pick(scene, clip, found, index)
 
 
 def set_surface(scene, clip, names):
@@ -121,7 +197,7 @@ def set_surface(scene, clip, names):
     reason = surface_refusal(scene, clip, names)
     if reason:
         raise ValueError(reason)
-    points = _bundles(clip, names)
+    points = _points(scene, clip, names)
     fit = plane.fit_surface(points)
     cameras = reconstructed_cameras(clip)
     first = cameras[min(cameras)]
@@ -142,8 +218,25 @@ def set_surface(scene, clip, names):
         "rms": float(np.sqrt(np.mean(fit["residuals"][used] ** 2))),
         "worst": float(fit["residuals"][used].max()),
     }
-    clear_drop(scene)
+    before = stored(scene, SURFACE_KEY)
     store(scene, SURFACE_KEY, {"measured": measured})
+    scale = stored(scene, SCALE_KEY)
+    if scale and "pixels" in scale:
+        try:
+            scale = _clicked(
+                scene,
+                clip,
+                scale["frame"],
+                scale["pixels"],
+                scale["length_m"],
+                scale["preset"],
+                scale.get("corners", ()),
+            )
+        except ValueError as e:
+            store(scene, SURFACE_KEY, before)
+            raise ValueError(f"{e}: the clicked scale needs the surface it was measured on") from e
+        store(scene, SCALE_KEY, scale)
+    clear_drop(scene)
     return orient(scene, clip)["surface"]
 
 
@@ -152,7 +245,7 @@ def set_scale(scene, clip, names, length):
     reason = scale_refusal(scene, clip, names, length)
     if reason:
         raise ValueError(reason)
-    a, b = _bundles(clip, names)
+    a, b = _points(scene, clip, names)
     factor, distance = plane.scale_factor(a, b, length)
     clear_drop(scene)
     store(
@@ -167,6 +260,93 @@ def set_scale(scene, clip, names, length):
         },
     )
     return orient(scene, clip)["scale"]
+
+
+def surface_axes(measured):
+    """(centroid, axes) of the surface in the solve's space: axes rows are
+    the surface's X, Y and its normal toward the cameras."""
+    matrix = np.array(measured["matrix"])
+    axes = matrix[:3, :3]
+    return -axes.T @ matrix[:3, 3], axes
+
+
+def cast_on_surface(scene, clip, frame, pixels):
+    """The points in the solve's space where the rays through pixels on
+    frame, origin bottom left, meet the surface. Refuses with ValueError
+    when there is no surface, the frame has no solved camera or a ray
+    misses the surface."""
+    surface = stored(scene, SURFACE_KEY)
+    if not surface:
+        raise ValueError("Set the surface first: a clicked point is cast onto it")
+    cameras = reconstructed_cameras(clip)
+    if frame not in cameras:
+        raise ValueError(f"frame {frame} has no solved camera")
+    centroid, axes = surface_axes(surface["measured"])
+    lens = clip_lens(clip)
+    hits = []
+    for pixel in pixels:
+        hit = rays.cast(cameras[frame], lens, pixel, centroid, axes[2])
+        if hit is None:
+            shown = ", ".join(f"{v:.0f}" for v in pixel)
+            raise ValueError(f"the point at {shown} on frame {frame} is not on the surface")
+        hits.append(hit)
+    return np.array(hits)
+
+
+def clicked_refusal(scene, clip, length):
+    reason = camera_refusal(scene, clip)
+    if reason:
+        return reason
+    if not stored(scene, SURFACE_KEY):
+        return "Set the surface first: a clicked point is cast onto it"
+    if length is None or length <= 0:
+        return "Enter the real length between the 2 points, above 0"
+    return None
+
+
+def clicked_scale(scene, clip, frame, pixels, length, preset=None, corners=()):
+    """The scale that makes the two clicked points length metres apart.
+
+    pixels and corners are (x, y) with the origin at the bottom left of
+    the frame. corners, the sheet's other two corners when the preset is a
+    sheet's diagonal or side, adds the sheet's measured sides to the report.
+    Refuses with ValueError and changes nothing when a step cannot run.
+    """
+    if preset:
+        length = lengths.preset_length(preset)
+    reason = clicked_refusal(scene, clip, length)
+    if reason:
+        raise ValueError(reason)
+    if len(pixels) != 2:
+        raise ValueError(f"Click exactly 2 points ({len(pixels)} given)")
+    sheet = lengths.PRESETS[preset][2] if preset else None
+    if corners and (len(corners) != 2 or sheet is None):
+        raise ValueError("the sheet check takes its 2 other corners and an A4 or letter preset")
+    record = _clicked(scene, clip, frame, pixels, length, preset, corners)
+    clear_drop(scene)
+    store(scene, SCALE_KEY, record)
+    return orient(scene, clip)["scale"]
+
+
+def _clicked(scene, clip, frame, pixels, length, preset, corners):
+    sheet = lengths.PRESETS[preset][2] if preset else None
+    hits = cast_on_surface(scene, clip, frame, list(pixels) + list(corners))
+    factor, distance = plane.scale_factor(hits[0], hits[1], length)
+    record = {
+        "tracks": [],
+        "frame": frame,
+        "pixels": [list(map(float, p)) for p in pixels],
+        "preset": preset,
+        "length_m": length,
+        "solve_distance": distance,
+        "factor": factor,
+        "units": METRES,
+    }
+    if corners:
+        record["corners"] = [list(map(float, p)) for p in corners]
+        check = plane.sheet_check(hits * factor, lengths.SHEETS[sheet])
+        record["sheet_check"] = {"sheet": sheet, **check}
+    return record
 
 
 def scene_matrix(scene):
@@ -291,9 +471,8 @@ def orient(scene, clip):
 def clear_setup(scene):
     """Remove the surface, the scale, the parent and the drop, as a new
     solve makes them wrong."""
-    if not any(stored(scene, k) for k in (SURFACE_KEY, SCALE_KEY, FOUND_KEY)) and not tagged(
-        ORIGIN
-    ):
+    keys = (SURFACE_KEY, SCALE_KEY, FOUND_KEY, POINTS_KEY)
+    if not any(stored(scene, k) for k in keys) and not tagged(ORIGIN):
         return
     clear_drop(scene)
     for obj in tagged(ORIGIN) + tagged(SURFACE):
@@ -301,6 +480,6 @@ def clear_setup(scene):
         bpy.data.objects.remove(obj)
         if data is not None and data.users == 0:
             bpy.data.meshes.remove(data)
-    for key in (SURFACE_KEY, SCALE_KEY, FOUND_KEY):
+    for key in keys:
         store(scene, key, None)
     scene.unit_settings.system = "METRIC"

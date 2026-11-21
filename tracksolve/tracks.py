@@ -26,7 +26,7 @@ def live_counts(tracks, first, last):
     return counts
 
 
-def _crowded(new, alive, frame, size, min_distance):
+def crowded(new, alive, frame, size, min_distance):
     taken = [pixel(t, frame, size) for t in alive]
     crowded = []
     for track in new:
@@ -48,11 +48,11 @@ def detect_and_track(editor, first, last, o, log):
     for frame in range(first, last + 1, o["detect_every"]):
         alive = [t for t in clip.tracking.tracks if live_at(t, frame)]
         new = editor.detect(frame, o["detect_threshold"], o["min_distance"], o["margin"])
-        crowded = _crowded(new, alive, frame, clip.size, o["min_distance"])
+        close = crowded(new, alive, frame, clip.size, o["min_distance"])
         # A deleted track's Python object dangles, so filter before deleting.
-        names = {t.name for t in crowded}
+        names = {t.name for t in close}
         new = [t for t in new if t.name not in names]
-        editor.delete(crowded)
+        editor.delete(close)
         editor.track(new, frame)
         batches.append({"frame": frame, "live": len(alive), "added": len(new)})
         log(f"frame {frame}: {len(alive)} live, {len(new)} added")

@@ -137,6 +137,8 @@ def assess(stats):
     found, and focal_range, what focal_range found. Each is a reason; a
     readout that drops the residual by more than ROLLING_DROP is flagged
     rolling_shutter, and a range open at an end focal_unconstrained.
+    agreeing_starts, how many solve starts reached the kept solve, is
+    flagged unrepeatable under 2.
     """
     if not stats["valid"]:
         return {
@@ -194,6 +196,12 @@ def assess(stats):
         if any(found["open"]):
             flags.append("focal_unconstrained")
         reasons.append(_range_line(found))
+    agreeing = stats.get("agreeing_starts")
+    if agreeing is not None and agreeing < 2:
+        flags.append("unrepeatable")
+        reasons.append(
+            "no two solve starts ended on the same tracks, so another run may keep another solve"
+        )
 
     solved_fraction = 1 - len(unsolved) / total
     if solved_fraction < MIN_SOLVED_FRACTION or error > USABLE_ERROR:

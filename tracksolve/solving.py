@@ -7,6 +7,7 @@ MIN_COMMON_TRACKS = 12
 KEYFRAME_SAMPLES = 9
 CLEAN_ERROR = 0.3
 FOCAL_SPREAD = 1.6
+START_NUDGE = 1.01
 RADIAL = ("k1", "k2", "k3")
 
 
@@ -135,6 +136,10 @@ class _Best:
         self.copy = self.editor.snapshot()
         self.result, self.excluded, self.history = result, set(excluded), history
 
+    def drop(self):
+        self.editor.discard(self.copy)
+        self.copy = None
+
 
 def clean(result, total):
     """True for a solve no other start focal needs to beat: every frame
@@ -148,49 +153,116 @@ def clean(result, total):
     )
 
 
+def starts(focals, candidates, refine_focal):
+    """(start focal, keyframe pair or None) of each start, in order: each
+    seed twice, the second time from a focal START_NUDGE times longer, or
+    from the same focal when the focal is not refined."""
+    nudge = START_NUDGE if refine_focal else 1.0
+    return [
+        (round(focal * factor, 4), pair)
+        for focal in focals
+        for pair in [None, *candidates]
+        for factor in (1.0, nudge)
+    ]
+
+
+class _Reached:
+    """The best rounds of the starts, grouped by the tracks they excluded.
+
+    A group keeps the copy of the first start that reached it and the index
+    of every start that did. A group two starts reached is agreed. A copy
+    that can no longer be kept, ranked at or below the best agreed group, is
+    discarded as soon as that is known.
+    """
+
+    def __init__(self):
+        self.groups = {}
+        self.agreed = None
+
+    def add(self, index, chain):
+        key = frozenset(chain.excluded)
+        group = self.groups.get(key)
+        if group is None:
+            group = self.groups[key] = {"best": chain, "starts": []}
+        else:
+            chain.drop()
+        group["starts"].append(index)
+        if len(group["starts"]) == 2 and (
+            self.agreed is None or _rank(group["best"].result) > _rank(self.agreed["best"].result)
+        ):
+            self.agreed = group
+        if self.agreed is not None:
+            floor = _rank(self.agreed["best"].result)
+            for other in self.groups.values():
+                if other is not self.agreed and _rank(other["best"].result) <= floor:
+                    other["best"].drop()
+        return group
+
+    def kept(self):
+        """The best agreed group, else the best group of all."""
+        if self.agreed is not None:
+            return self.agreed
+        return max(self.groups.values(), key=lambda g: _rank(g["best"].result))
+
+    def drop_others(self, kept):
+        for group in self.groups.values():
+            if group is not kept:
+                group["best"].drop()
+
+
 def solve_rounds(editor, o, total, candidates, tripod, focals, log):
-    """Run the rounds from each seed in turn, a start focal of focals with
-    Blender's own keyframe choice or a candidate pair, until the best round
-    is clean, and end with the clip in the best round.
+    """Run the rounds from each start in turn, a start focal of focals with
+    Blender's own keyframe choice or a candidate pair, and end with the clip
+    in the best round two starts agree on.
 
     A seed's error before the intrinsics are refined does not tell which
     seed refines to the best solve: from a poor seed or start focal the
     refined focal can drift far from the lens, or settle in another minimum.
-    So each seed runs its rounds with every track in use, and costs about
-    as much as the first. The clip is then replaced by the copy of the best
-    round, and the tracks that round excluded are deleted.
-    Returns (history of the winning seed, its best round, one summary per seed).
+    So each start runs its rounds with every track in use, and costs about
+    as much as the first. On real footage the rounds of one start can end on
+    other tracks each run, while an end two starts reach with the same
+    tracks excluded is one they reach every run. So the kept round is the
+    best one two starts agree on, or the best of all when no two agree. The
+    starts stop when the kept round is clean. The clip is then replaced by
+    the copy of that round, and the tracks it excluded are deleted.
+    Returns (history of the kept start, its best round, one summary per
+    start, the number of starts that reached the kept round).
     """
     cam = editor.clip.tracking.camera
     exclusions = Exclusions(editor.clip.tracking.tracks)
-    best = _Best(editor)
+    reached = _Reached()
     seeds = []
-    for focal, pair in [(f, p) for f in focals for p in [None, *candidates]]:
+    for index, (focal, pair) in enumerate(starts(focals, candidates, o["refine_focal"])):
         exclusions.restore(())
         cam.focal_length = focal
         _no_distortion(cam)
-        history = _rounds(editor, o, total, pair, tripod, exclusions, best, log)
-        kept = max(history, key=_rank)
+        chain = _Best(editor)
+        history = _rounds(editor, o, total, pair, tripod, exclusions, chain, log)
+        group = reached.add(index, chain)
         seeds.append(
             {
                 "start_focal": focal,
                 "keyframes": history[0]["keyframes"],
                 "seed_error": history[0]["error"],
-                "error": kept["error"],
-                "focal": kept["focal"],
+                "error": chain.result["error"],
+                "focal": chain.result["focal"],
                 "rounds": len(history),
+                "same_tracks_as": group["starts"][0] if len(group["starts"]) > 1 else None,
             }
         )
         log(
-            f"seed {focal} mm {history[0]['keyframes']}: "
-            f"{kept['error']} px, focal {kept['focal']} mm"
+            f"start {focal} mm {history[0]['keyframes']}: "
+            f"{chain.result['error']} px, focal {chain.result['focal']} mm"
         )
-        if clean(best.result, total):
+        if reached.agreed is not None and clean(reached.agreed["best"].result, total):
             break
+    kept = reached.kept()
+    reached.drop_others(kept)
+    best = kept["best"]
     editor.replace_clip(best.copy)
     tracks = editor.clip.tracking.tracks
     editor.delete([tracks[n] for n in best.excluded])
-    return best.history, best.result, seeds
+    return best.history, best.result, seeds, len(kept["starts"])
 
 
 def _no_distortion(cam):

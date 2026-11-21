@@ -121,7 +121,9 @@ def track_clip(path, options=None, save=None, log=None):
     candidates = [] if tripod else keyframe_candidates(survey)
     start = o["focal_length"]
     focals = [start] if focal_source != "default" else [round(start * k, 2) for k in START_SPREAD]
-    history, final, seeds = solve_rounds(editor, o, total, candidates, tripod, focals, log)
+    history, final, seeds, agreeing = solve_rounds(
+        editor, o, total, candidates, tripod, focals, log
+    )
     fps = scene.render.fps / scene.render.fps_base
     rolling = _rolling_shutter(editor.clip, fps) if final["valid"] else None
     curve = []
@@ -153,6 +155,7 @@ def track_clip(path, options=None, save=None, log=None):
             "focal_check": check,
             "rolling_shutter": rolling,
             "focal_range": found,
+            "agreeing_starts": agreeing,
         }
     )
     solved_camera(scene, clip)
@@ -199,6 +202,7 @@ def track_clip(path, options=None, save=None, log=None):
         "rounds": history,
         "best_round": final["round"],
         "seeds": seeds,
+        "agreeing_starts": agreeing,
         "options": o,
         "seconds": round(time.monotonic() - started, 1),
     }

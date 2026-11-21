@@ -93,7 +93,7 @@ def _hide(socket, failed, first, last):
 def compositor(clip, planes):
     """The node group that lays the image of each plane track in planes,
     (tracking object name, plane track name, insert frames, failed frames),
-    over the clip scaled to the render size, and hides it on its failed
+    over the clip, both scaled to the render size, and hides it on its failed
     frames. It replaces the one made before, and keeps a fake user so the
     file keeps it while no scene uses it."""
     for old in tagged(INSERTS, bpy.data.node_groups):
@@ -118,13 +118,16 @@ def compositor(clip, planes):
         deform.clip = clip
         deform.tracking_object = obj
         deform.plane_track_name = plane
+        sized = nodes.new("CompositorNodeScale")
+        sized.inputs["Type"].default_value = "Render Size"
         over = nodes.new("CompositorNodeAlphaOver")
         links.new(image.outputs["Image"], deform.inputs["Image"])
+        links.new(deform.outputs["Image"], sized.inputs["Image"])
         links.new(below, over.inputs["Background"])
-        links.new(deform.outputs["Image"], over.inputs["Foreground"])
+        links.new(sized.outputs["Image"], over.inputs["Foreground"])
         _hide(over.inputs["Factor"], failed, clip.frame_start, last)
         below = over.outputs["Image"]
-        for row, node in enumerate((image, deform, over)):
+        for row, node in enumerate((image, deform, sized, over)):
             node.location = (260 * i, -220 * row)
     out = nodes.new("NodeGroupOutput")
     links.new(below, out.inputs[0])

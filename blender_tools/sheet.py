@@ -126,6 +126,7 @@ def clip_render(scene, clip, tree=None):
         tree = _frame_compositor(clip)
     changes = [
         (scene.render, "engine", "BLENDER_WORKBENCH"),
+        (scene.render, "compositor_device", "CPU"),
         (scene, "compositing_node_group", tree),
         (scene.render.image_settings, "media_type", "IMAGE"),
         (scene.render.image_settings, "file_format", "PNG"),

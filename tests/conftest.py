@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from tracksolve.command import LINUX_BLENDER
+from blender_tools.runner import LINUX_BLENDER, run_local
 
 ROOT = Path(__file__).resolve().parents[1]
 BLENDER_TIMEOUT = 900
@@ -35,8 +35,9 @@ def printed(output, prefix):
     return json.loads(line[len(prefix) :])
 
 
-def track(clip, out):
-    """Run bin/track on clip and return its report."""
+def track(clip, out, name=None):
+    """Run bin/track on clip and return its report, which bin/track names
+    after the clip, or name for a plate."""
     proc = subprocess.run(
         [sys.executable, str(ROOT / "bin" / "track"), str(clip), "--out", str(out)],
         capture_output=True,
@@ -45,12 +46,15 @@ def track(clip, out):
         env={**os.environ, "BLENDER": blender_binary()},
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    return json.loads((out / f"{clip.stem}.json").read_text())
+    return json.loads((out / f"{name or clip.stem}.json").read_text())
 
 
 @pytest.fixture(scope="session")
 def clips(tmp_path_factory):
     """The synthetic clips, rendered once per test run."""
     out = tmp_path_factory.mktemp("clips")
-    run_blender("--factory-startup", "-P", ROOT / "tests/blender/render_fixtures.py", "--", out)
+    code, tail = run_local(
+        blender_binary(), module="blender_tools.fixtures", args=[out], show=lambda _: None
+    )
+    assert code == 0, "".join(tail)
     return out

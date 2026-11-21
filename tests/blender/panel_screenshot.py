@@ -1,58 +1,32 @@
-"""Open Blender with its window, run the extension on a clip, screenshot it.
+"""Press the installed Auto Track's buttons in Blender's window and screenshot it.
 
-blender --factory-startup -P panel_screenshot.py -- ZIP CLIP PREFIX [TRUTH_JSON]
+bin/blender tests/blender/panel_screenshot.py --window --user [--windows]
+    --send CLIP [--send TRUTH_JSON] --out DIR
 
-Installs ZIP, removes the startup objects, opens CLIP in a full-window
-Movie Clip Editor and presses
-Track and Solve, Find Surface, Set Surface, Set Scale and Drop Cubes.
-Set Scale uses the two tracks nearest the markers in TRUTH_JSON, the
-ground clip's truth, and their true distance; without it, the first and
-last found tracks at 1 m. Saves PREFIX-panel.png of the editor with its
-panel and PREFIX-camera.png of the 3D view through the camera on the last
-frame, then quits. Run it with BLENDER_USER_RESOURCES set to an empty
-folder so the install does not touch the user's own Blender. Blender quits
-after QUIT_AFTER seconds whatever happens.
+CLIP is a frame, a movie or a plate folder bin/ingest wrote; a plate opens
+with Open Plate. --user starts Blender with the user's extensions, so the
+buttons are the ones bin/install put there. Removes the startup objects,
+opens the clip in a Movie Clip Editor over the whole window and presses
+Track and Solve, then Find Surface, Set Surface, Set Scale and Drop Cubes,
+stopping at the first that does not finish. Set Scale uses the two tracks
+nearest the markers in TRUTH_JSON, the ground clip's truth, and their true
+distance; without it, the first and last found tracks at 1 m. Writes
+panel.png of the editor with its panel, camera.png of the 3D view through
+the camera on the last frame, and steps.json with each button's result and
+what the steps stored.
 """
 
 import json
-import sys
-import traceback
 
 import bpy
 import numpy as np
 
-QUIT_AFTER = 600.0
+from blender_tools import plate as plates
+from blender_tools import session
+from blender_tools.window import biggest_area, fill_window, screenshot, scroll_to_end
+
 DROP_COUNT = 8
-args = sys.argv[sys.argv.index("--") + 1 :]
-zip_path, clip_path, prefix = args[:3]
-truth_path = args[3] if len(args) > 3 else None
-
-
-def log(text):
-    # A Windows build started from another program may drop its console
-    # output, so messages also go to a file beside the screenshots.
-    sys.stderr.write(text)
-    with open(prefix + ".log", "a", encoding="utf-8") as f:
-        f.write(text)
-
-
-def quit_blender():
-    window = bpy.context.window_manager.windows[0]
-    with bpy.context.temp_override(window=window):
-        bpy.ops.wm.quit_blender()
-
-
-def biggest_area(kind):
-    window = bpy.context.window_manager.windows[0]
-    area = max(window.screen.areas, key=lambda a: a.width * a.height)
-    area.type = kind
-    return window, area, next(r for r in area.regions if r.type == "WINDOW")
-
-
-def screenshot(name):
-    window = bpy.context.window_manager.windows[0]
-    with bpy.context.temp_override(window=window):
-        bpy.ops.screen.screenshot(filepath=f"{prefix}-{name}.png")
+DROP_SIZE = 0.15
 
 
 def select(clip, names):
@@ -79,105 +53,83 @@ def marker_tracks(clip, truth):
     return names
 
 
-def run(name, op):
-    result = sorted(op())
-    log(f"{name}: {result}\n")
-    if result != ["FINISHED"]:
-        raise RuntimeError(f"{name} returned {result}")
+def open_clip(space, path):
+    if plates.is_plate(path):
+        bpy.ops.tracksolve.open_plate("EXEC_DEFAULT", filepath=str(path))
+    else:
+        space.clip = bpy.data.movieclips.load(str(path))
 
 
-def press_buttons():
-    bpy.ops.extensions.package_install_files(
-        filepath=zip_path, repo="user_default", enable_on_install=True
-    )
-    # The startup cube sits at the origin, where the surface goes, and the
-    # buttons leave the user's own objects alone.
+def press_buttons(clip_path, truth_path):
+    """Press each button in turn; returns {button: result} up to the first
+    that does not finish. Track and Solve must finish."""
     for obj in list(bpy.data.objects):
         bpy.data.objects.remove(obj)
-    window, area, _ = biggest_area("CLIP_EDITOR")
-    clip = bpy.data.movieclips.load(clip_path)
-    area.spaces.active.clip = clip
-    with bpy.context.temp_override(window=window, area=area):
-        bpy.ops.screen.screen_full_area()
-    window, area, region = biggest_area("CLIP_EDITOR")
+    window, area, region = fill_window("CLIP_EDITOR")
     scene = bpy.context.scene
+    results = {}
     with bpy.context.temp_override(window=window, area=area, region=region):
+        open_clip(area.spaces.active, clip_path)
         bpy.ops.clip.view_all()
-        run("track", bpy.ops.tracksolve.track)
-        run("find_surface", bpy.ops.tracksolve.find_surface)
+        results["track"] = sorted(bpy.ops.tracksolve.track())
+        if results["track"] != ["FINISHED"]:
+            raise RuntimeError(f"Track and Solve returned {results['track']}")
+        clip = area.spaces.active.clip
+        results["find_surface"] = sorted(bpy.ops.tracksolve.find_surface())
+        if results["find_surface"] != ["FINISHED"]:
+            return results
         found = [t.name for t in clip.tracking.tracks if t.select]
-        run("set_surface", bpy.ops.tracksolve.set_surface)
+        results["set_surface"] = sorted(bpy.ops.tracksolve.set_surface())
+        if results["set_surface"] != ["FINISHED"]:
+            return results
         if truth_path:
-            with open(truth_path, encoding="utf-8") as f:
-                truth = json.load(f)
+            truth = json.loads(truth_path.read_text(encoding="utf-8"))
             pair, length = marker_tracks(clip, truth), truth["marker_distance"]
         else:
             pair, length = [found[0], found[-1]], 1.0
         select(clip, pair)
         scene.tracksolve.scale_length = length
-        run("set_scale", bpy.ops.tracksolve.set_scale)
+        results["set_scale"] = sorted(bpy.ops.tracksolve.set_scale())
+        if results["set_scale"] != ["FINISHED"]:
+            return results
         scene.tracksolve.drop_count = DROP_COUNT
-        scene.tracksolve.drop_size = 0.15
-        run("drop_cubes", bpy.ops.tracksolve.drop_cubes)
+        scene.tracksolve.drop_size = DROP_SIZE
+        results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())
         select(clip, found)
-    for key in ("surface", "scale", "drop"):
-        log(f"{key}: {scene.get(f'tracksolve_{key}', '')[:2000]}\n")
+    return results
+
+
+def proof():
+    sent = session.sent()
+    out = session.out_dir()
+    results = press_buttons(sent[0], sent[1] if len(sent) > 1 else None)
+    scene = bpy.context.scene
+    stored = {
+        key: json.loads(scene[f"tracksolve_{key}"])
+        for key in ("report", "surface", "scale", "drop")
+        if scene.get(f"tracksolve_{key}")
+    }
+    (out / "steps.json").write_text(
+        json.dumps({"results": results, "stored": stored}, indent=2) + "\n", encoding="utf-8"
+    )
+    _, area, _ = biggest_area("CLIP_EDITOR")
     area.tag_redraw()
-    bpy.app.timers.register(scroll_to_panel, first_interval=2.0)
+    yield 2.0
+    scroll_to_end(area, "TOOLS")
+    yield 1.0
+    screenshot(out / "panel.png")
+    scene.frame_set(scene.frame_end)
+    window, area, region = biggest_area("VIEW_3D")
+    space = area.spaces.active
+    space.shading.type = "SOLID"
+    space.shading.color_type = "MATERIAL"
+    space.overlay.show_overlays = True
+    space.region_3d.view_perspective = "CAMERA"
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.view3d.view_center_camera()
+    area.tag_redraw()
+    yield 2.0
+    screenshot(out / "camera.png")
 
 
-def scroll_to_panel():
-    # The sidebar only knows its height after a redraw has laid out the
-    # panels, so it scrolls from a timer rather than after the operators.
-    try:
-        window, area, _ = biggest_area("CLIP_EDITOR")
-        tools = next(r for r in area.regions if r.type == "TOOLS")
-        with bpy.context.temp_override(window=window, area=area, region=tools):
-            for _ in range(40):
-                bpy.ops.view2d.scroll_down(page=True)
-        area.tag_redraw()
-        bpy.app.timers.register(panel_then_camera, first_interval=1.0)
-    except Exception:
-        log(traceback.format_exc())
-        quit_blender()
-
-
-def panel_then_camera():
-    try:
-        screenshot("panel")
-        scene = bpy.context.scene
-        scene.frame_set(scene.frame_end)
-        window, area, region = biggest_area("VIEW_3D")
-        space = area.spaces.active
-        space.shading.type = "SOLID"
-        space.shading.color_type = "MATERIAL"
-        space.overlay.show_overlays = True
-        space.region_3d.view_perspective = "CAMERA"
-        with bpy.context.temp_override(window=window, area=area, region=region):
-            bpy.ops.view3d.view_center_camera()
-        area.tag_redraw()
-        bpy.app.timers.register(camera, first_interval=2.0)
-    except Exception:
-        log(traceback.format_exc())
-        quit_blender()
-
-
-def camera():
-    try:
-        screenshot("camera")
-    except Exception:
-        log(traceback.format_exc())
-    finally:
-        quit_blender()
-
-
-def start():
-    try:
-        press_buttons()
-    except Exception:
-        log(traceback.format_exc())
-        quit_blender()
-
-
-bpy.app.timers.register(quit_blender, first_interval=QUIT_AFTER)
-bpy.app.timers.register(start, first_interval=1.0)
+session.steps(proof())

@@ -21,11 +21,13 @@ from blender_tools.lens_maps import clip_lens
 
 from . import footprint, plane, rays
 from .drop import clear_drop
+from .light import apply_light
 from .scene import (
     COLLISION_KEY,
     FOUND_KEY,
     HOLDOUT,
     HOLDOUT_KEY,
+    LIGHT_KEY,
     PROXY,
     PROXY_KEY,
     SCALE_KEY,
@@ -198,8 +200,9 @@ def _holdout_object(scene, record, matrix, factor):
 
 
 def rebuild(scene, clip):
-    """Rebuild the surface plane, the wall proxies and the holdouts from
-    what their steps stored, and refresh the proxy set's report."""
+    """Rebuild the surface plane, the wall proxies, the holdouts and the
+    fitted light from what their steps stored, and refresh the proxy set's
+    report."""
     _remove(PROXY)
     _remove(HOLDOUT)
     surface = stored(scene, SURFACE_KEY)
@@ -231,6 +234,8 @@ def rebuild(scene, clip):
     for record in stored(scene, HOLDOUT_KEY) or []:
         _holdout_object(scene, record, matrix, factor)
     bpy.context.view_layer.update()
+    if stored(scene, LIGHT_KEY):
+        apply_light(scene, clip)
 
 
 def clear_layout(scene):

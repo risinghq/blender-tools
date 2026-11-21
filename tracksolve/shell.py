@@ -1,7 +1,6 @@
-"""bin/surface, bin/scale, bin/proxy, bin/holdout, bin/drop, bin/preview and
-bin/lens: the steps
-after the solve, run in headless Blender on the .blend bin/track wrote.
-Plain Python, no bpy."""
+"""bin/surface, bin/scale, bin/proxy, bin/holdout, bin/light, bin/drop,
+bin/preview and bin/lens: the steps after the solve, run in headless
+Blender on the .blend bin/track wrote. Plain Python, no bpy."""
 
 import argparse
 from pathlib import Path
@@ -16,6 +15,7 @@ DROP_RANGES = {"tilt": 180.0, "spin": 360.0}
 PROXY_MARGIN = 0.05
 HOLDOUT_SHAPES = ("box", "cylinder")
 PREVIEW_DEFAULTS = {"samples": 16, "percentage": 50}
+REFERENCE_DEFAULTS = {"albedo": 0.8, "ambient": 0.3}
 
 
 def _surface(parser):
@@ -261,6 +261,87 @@ def _holdout_error(args):
     return None
 
 
+def _frame_points(values):
+    frame, *points = values
+    try:
+        frame = int(frame)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"{frame!r} is not a frame number") from e
+    return [frame, *(_point(p) for p in points)]
+
+
+def _light(parser):
+    parser.description = (
+        "Light the scene as the room was lit: fit a sun, a point or an area light to "
+        "shadow pairs, size it from a penumbra, set its colour and strength and the "
+        "world's from a white or grey reference, and bake the plate into an "
+        "environment."
+    )
+    parser.add_argument(
+        "--pair",
+        dest="pairs",
+        nargs=3,
+        action="append",
+        metavar=("F", "X,Y", "X,Y"),
+        help="a frame, a point on a real object and the point of its shadow on the surface, "
+        "in pixels from the frame's top left; repeat for more pairs",
+    )
+    parser.add_argument(
+        "--type",
+        choices=("sun", "point", "area"),
+        help="the light's kind (default: a sun, or a point light when the pairs' rays meet)",
+    )
+    parser.add_argument(
+        "--penumbra",
+        nargs=3,
+        metavar=("F", "X,Y", "X,Y"),
+        help="a frame and the inner and outer edge of one shadow's penumbra",
+    )
+    parser.add_argument(
+        "--reference",
+        nargs="+",
+        metavar="F X,Y",
+        help="a frame and 3 or more points around a region of a white or grey surface",
+    )
+    parser.add_argument(
+        "--albedo",
+        type=float,
+        help=f"with --reference, the surface's albedo (default {REFERENCE_DEFAULTS['albedo']})",
+    )
+    parser.add_argument(
+        "--ambient",
+        type=float,
+        help="with --reference, the share of its light from the world "
+        f"(default {REFERENCE_DEFAULTS['ambient']})",
+    )
+    parser.add_argument(
+        "--environment",
+        action="store_true",
+        help="bake the plate into BLEND-environment.exr and light the world with it",
+    )
+
+
+def _light_error(args):
+    try:
+        args["pairs"] = [_frame_points(p) for p in args["pairs"] or []]
+        if args["penumbra"]:
+            args["penumbra"] = _frame_points(args["penumbra"])
+        if args["reference"]:
+            args["reference"] = _frame_points(args["reference"])
+    except argparse.ArgumentTypeError as e:
+        return str(e)
+    if args["reference"] and len(args["reference"]) < 4:
+        return "--reference takes a frame and 3 or more points"
+    if not args["reference"] and (args["albedo"] is not None or args["ambient"] is not None):
+        return "--albedo and --ambient go with --reference"
+    if not any(args[k] for k in ("pairs", "type", "penumbra", "reference", "environment")):
+        return "pass --pair, --type, --penumbra, --reference or --environment"
+    for key, value in REFERENCE_DEFAULTS.items():
+        if args[key] is None:
+            args[key] = value
+    return None
+
+
 def _preview(parser):
     parser.description = "Render a preview video and a contact sheet of the composite."
     for key, value in PREVIEW_DEFAULTS.items():
@@ -282,6 +363,7 @@ STEPS = {
     "scale": (_scale, ("report", "-scale.json")),
     "proxy": (_proxy, ("report", "-proxy.json")),
     "holdout": (_holdout, ("report", "-holdout.json")),
+    "light": (_light, ("report", "-light.json")),
     "drop": (_drop, ("report", "-drop.json")),
     "preview": (
         _preview,
@@ -330,6 +412,10 @@ def arguments(name, argv):
         error = _drop_source(args)
         if error:
             parser.error(error)
+    if name == "light":
+        error = _light_error(args)
+        if error:
+            parser.error(error)
     blend = args.pop("blend").resolve()
     if "out" in args:
         args["out"] = (args["out"] or blend.with_name(f"{blend.stem}-{name}")).resolve()
@@ -342,6 +428,8 @@ def job(name, blend, args, blender):
     folder = args.pop("out", blend.parent)
     folder.mkdir(parents=True, exist_ok=True)
     files = {kind: folder / (blend.stem + ext) for kind, ext in STEPS[name][1:]}
+    if args.get("environment") is True:
+        files["environment"] = folder / f"{blend.stem}-environment.exr"
     spec = {"command": name, **args}
     source = spec.get("source")
     if source and source["from"]:

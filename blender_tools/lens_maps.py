@@ -44,7 +44,7 @@ def read_image(path):
     return _pixels(image), image
 
 
-def _write(path, pixels, like=None):
+def write_image(path, pixels, like=None):
     """Write pixels, RGBA rows from the bottom, to path as the values the
     file stores. Without like, as a 32-bit float EXR. With like, an image
     read_image read, in its format and bit depth."""
@@ -69,7 +69,7 @@ def write_map(path, st):
     rgba = np.zeros((height, width, 4), np.float32)
     rgba[..., :2] = st
     rgba[..., 3] = 1.0
-    _write(path, rgba)
+    write_image(path, rgba)
 
 
 def sequence_files(clip):
@@ -100,7 +100,7 @@ def undistort_sequence(files, undistort, folder):
             if pixels.shape[2] == 3:
                 pixels = np.concatenate([pixels, np.ones(pixels.shape[:2] + (1,), np.float32)], -1)
             target = folder / path.name
-            _write(target, lenses.sample(pixels, undistort), like=image)
+            write_image(target, lenses.sample(pixels, undistort), like=image)
         finally:
             bpy.data.images.remove(image)
         written.append(str(target))

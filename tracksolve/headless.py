@@ -11,6 +11,7 @@ from blender_tools.job import main, refuse, say
 from blender_tools.lens_maps import write_lens
 
 from . import insert as inserts
+from . import light as lights
 from . import planar as planars
 from .densify import densify
 from .drop import drop_objects
@@ -27,6 +28,7 @@ from .summary import (
     found_lines,
     holdout_lines,
     lens_lines,
+    light_lines,
     planar_lines,
     proxy_lines,
     scale_lines,
@@ -150,6 +152,33 @@ def holdout(job):
     return report
 
 
+def _light_steps(job, scene, clip):
+    if job["pairs"]:
+        pairs = [(frame, *_bottom_left(clip, [shown, cast])) for frame, shown, cast in job["pairs"]]
+        lights.set_pairs(scene, clip, pairs, job.get("type"))
+    elif job.get("type"):
+        lights.set_kind(scene, clip, job["type"])
+    if job.get("penumbra"):
+        frame, inner, outer = job["penumbra"]
+        lights.set_penumbra(scene, clip, frame, *_bottom_left(clip, [inner, outer]))
+    if job.get("environment"):
+        lights.bake_environment(scene, clip, job["environment"])
+    if job.get("reference"):
+        frame, *points = job["reference"]
+        lights.set_reference(
+            scene, clip, frame, _bottom_left(clip, points), job["albedo"], job["ambient"]
+        )
+
+
+def light(job):
+    scene, clip = _solved()
+    report = lights.light_step(scene, clip, lambda: _light_steps(job, scene, clip))
+    for line in light_lines(report):
+        say(line)
+    save_blend(bpy.data.filepath)
+    return report
+
+
 def drop(job):
     scene, clip = _solved()
     report = drop_objects(
@@ -239,6 +268,7 @@ COMMANDS = {
     "scale": scale,
     "proxy": proxy,
     "holdout": holdout,
+    "light": light,
     "drop": drop,
     "preview": preview_step,
     "lens": lens,

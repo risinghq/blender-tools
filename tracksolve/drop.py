@@ -469,7 +469,7 @@ def drop_objects(
     bodies = _add_bodies(scene, world, prototypes, plan, seed)
     _bake(scene, world)
     rests = _rests(scene, bodies)
-    setup_render(scene, clip, camera_matrices(solver_camera(scene, clip), clip))
+    setup_render(scene, clip)
     metric = stored(scene, SCALE_KEY) is not None
     cubes = []
     for r, p, (obj, _) in zip(rests, plan, bodies, strict=True):

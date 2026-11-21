@@ -176,3 +176,59 @@ def drop_lines(drop):
     if drop["warning"]:
         lines.append(f"Warning: {drop['warning']}")
     return lines
+
+
+def _rgb(values):
+    return ", ".join(f"{v:.4f}" for v in values)
+
+
+def _light_where(light, unit):
+    if light["kind"] == "sun":
+        return f"elevation {light['elevation_deg']:.1f} deg, azimuth {light['azimuth_deg']:.1f} deg"
+    x, y, z = light["position"]
+    return f"at {_n(x)}, {_n(y)}, {_n(z)} {unit}, {_n(light['distance'])} {unit} away"
+
+
+def light_lines(light):
+    """The fitted light, each pair's residual, the reference and the
+    environment."""
+    unit = _unit(light)
+    lines = []
+    if light["fitted"]:
+        if light["chosen"]:
+            how = "chosen"
+        elif len(light["pairs"]) == 1:
+            how = "one pair"
+        else:
+            how = f"pairs agree within {light['spread_deg']:.2f} deg"
+        lines.append(f"{light['kind'].capitalize()} light ({how}): {_light_where(light, unit)}")
+        size = light["size"]
+        if light["kind"] == "sun":
+            soft = f"{size['angle_deg']:.2f} deg across"
+        else:
+            soft = f"{_n(size['diameter'])} {unit} across"
+        lines.append(
+            f"Size {soft} ({size['from']}), strength {_n(light['strength'])} "
+            f"{light['strength_unit']}, colour {_rgb(light['colour'])}"
+        )
+        for i, pair in enumerate(light["pairs"], 1):
+            lines.append(
+                f"Pair {i} on frame {pair['frame']} ({pair['on']}): off by "
+                f"{pair['residual_deg']:.2f} deg, {_n(pair['residual'])} {unit}, "
+                f"{pair['residual_px']:.1f} px"
+            )
+    reference = light.get("reference")
+    if reference:
+        lines += [
+            f"Reference sampled {_rgb(reference['sampled'])} over "
+            f"{len(reference['frames'])} frames ({reference['colour_space']})",
+            f"Card rendered {_rgb(reference['rendered'])}, off by "
+            + ", ".join(f"{v:+.2f}%" for v in reference["difference_pct"]),
+        ]
+    environment = light.get("environment")
+    if environment:
+        lines.append(
+            f"Environment from {len(environment['frames'])} frames, "
+            f"{environment['seen_pct']:.0f}% seen: {environment['path']}"
+        )
+    return lines

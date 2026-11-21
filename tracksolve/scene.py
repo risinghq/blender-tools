@@ -18,6 +18,7 @@ DROP_KEY = "tracksolve_drop"
 PROXY_KEY = "tracksolve_proxies"
 HOLDOUT_KEY = "tracksolve_holdouts"
 COLLISION_KEY = "tracksolve_collision"
+LIGHT_KEY = "tracksolve_light"
 ORIGIN = "origin"
 SURFACE = "surface"
 DROPPED = "dropped"
@@ -25,6 +26,7 @@ DROPPED_BEFORE = "cube"
 PROXY = "proxy"
 HOLDOUT = "holdout"
 RENDER = "render"
+LIGHT = "light"
 
 
 def load_clip(path):

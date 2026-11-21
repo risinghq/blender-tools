@@ -15,6 +15,7 @@ from blender_tools.lens_maps import clip_lens
 
 from . import layout, lengths, plane, rectangle
 from .drop import clear_drop
+from .light import clear_light
 from .scene import (
     FOUND_KEY,
     ORIGIN,
@@ -578,13 +579,14 @@ def orient(scene, clip):
 
 
 def clear_setup(scene):
-    """Remove the surface, the scale, the parent, the layout and the drop,
-    as a new solve makes them wrong."""
+    """Remove the surface, the scale, the parent, the layout, the light and
+    the drop, as a new solve makes them wrong."""
     keys = (SURFACE_KEY, SCALE_KEY, FOUND_KEY, POINTS_KEY)
     if not any(stored(scene, k) for k in keys) and not tagged(ORIGIN):
         return
     clear_drop(scene)
     layout.clear_layout(scene)
+    clear_light(scene)
     for obj in tagged(ORIGIN) + tagged(SURFACE):
         data = obj.data
         bpy.data.objects.remove(obj)

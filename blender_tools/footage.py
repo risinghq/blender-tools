@@ -1,0 +1,75 @@
+"""A plate's frames as scene-linear numpy arrays, and float panoramas
+written as EXR.
+
+Blender reads an 8-bit frame as the values the file stores, so an sRGB
+frame goes through a table of Blender's own sRGB to scene-linear
+conversion. A float frame is converted to scene linear by Blender as it
+loads it, from the colour space set on the image.
+"""
+
+import bpy
+import numpy as np
+from mathutils import Color
+
+from .lens_maps import RAW, write_image
+
+SRGB = "sRGB"
+SCENE_LINEAR = "Linear Rec.709"
+
+
+def _srgb_table():
+    return np.array(
+        [Color((v, v, v)).from_srgb_to_scene_linear()[0] for v in np.arange(256) / 255],
+        np.float32,
+    )
+
+
+class Frames:
+    """Reads frames stored in colour_space as (height, width, 3)
+    scene-linear float32 arrays, rows from the bottom, and keeps the last
+    keep read."""
+
+    def __init__(self, colour_space, keep=4):
+        self.colour_space = colour_space
+        self.keep = keep
+        self.cache = {}
+        self.table = None
+
+    def read(self, path):
+        path = str(path)
+        if path in self.cache:
+            return self.cache[path]
+        image = bpy.data.images.load(path, check_existing=False)
+        try:
+            is_float = image.is_float
+            if not is_float and self.colour_space != SRGB:
+                raise ValueError(f"an 8-bit frame in {self.colour_space} cannot be read as linear")
+            image.colorspace_settings.name = self.colour_space if is_float else RAW
+            width, height = image.size
+            flat = np.empty(width * height * image.channels, np.float32)
+            image.pixels.foreach_get(flat)
+            pixels = flat.reshape(height, width, image.channels)[..., :3]
+        finally:
+            bpy.data.images.remove(image)
+        if not is_float:
+            if self.table is None:
+                self.table = _srgb_table()
+            pixels = self.table[np.rint(pixels * 255).astype(np.int32)]
+        if len(self.cache) >= self.keep:
+            self.cache.pop(next(iter(self.cache)))
+        self.cache[path] = pixels
+        return pixels
+
+
+def write_panorama(path, rgb):
+    """Write rgb, (height, width, 3) scene-linear rows from the bottom, as
+    a 32-bit float EXR, and return it loaded as a scene-linear image."""
+    height, width = rgb.shape[:2]
+    rgba = np.ones((height, width, 4), np.float32)
+    rgba[..., :3] = rgb
+    write_image(path, rgba)
+    for old in [i for i in bpy.data.images if bpy.path.abspath(i.filepath) == str(path)]:
+        bpy.data.images.remove(old)
+    image = bpy.data.images.load(str(path))
+    image.colorspace_settings.name = SCENE_LINEAR
+    return image

@@ -2,10 +2,12 @@
 
 blender -b --factory-startup -P render_fixtures.py -- OUT_DIR
 
-Writes OUT_DIR/motion/ and OUT_DIR/rotate/, each holding f_0001.png onward
-and truth.json with the camera's world matrix on every frame. The motion
-camera travels sideways past boxes at several depths; the rotate camera
-stays in place and only turns.
+Writes OUT_DIR/motion/, OUT_DIR/rotate/ and OUT_DIR/ground/, each holding
+f_0001.png onward and truth.json with the camera's world matrix on every
+frame. The motion camera travels sideways past boxes at several depths; the
+rotate camera stays in place and only turns. The ground camera looks down
+at a ground plane at Z = 0 with boxes on it and rises as it moves; its
+truth.json also holds the two markers on the ground and their distance.
 """
 
 import json
@@ -22,6 +24,18 @@ FPS = 24
 SIZE = (640, 360)
 LENS = 32.0
 SENSOR = 36.0
+GROUND_BOXES = [
+    (-0.9, 2.8, 0.35),
+    (0.9, 2.4, 0.3),
+    (0.1, 3.9, 0.5),
+    (1.4, 4.7, 0.6),
+    (-1.5, 5.3, 0.7),
+]
+# In view, well inside the frame, on every frame of the ground clip: a
+# track that reaches the frame's edge drifts there and the solve drops it.
+MARKERS = [(-0.1, 2.0), (0.2, 3.2)]
+MARKER_PAD = 0.6
+CHECKER_PART = 0.4
 
 
 def texture():
@@ -109,12 +123,12 @@ def build_scene():
     return cam
 
 
-def render(out, name, pose):
+def render(out, name, pose, **facts):
     scene = bpy.context.scene
     cam = scene.camera
     folder = Path(out) / name
     folder.mkdir(parents=True, exist_ok=True)
-    truth = {"lens": LENS, "sensor": SENSOR, "frames": {}}
+    truth = {"lens": LENS, "sensor": SENSOR, "frames": {}, **facts}
     for frame in range(1, FRAMES + 1):
         t = (frame - 1) / (FRAMES - 1)
         cam.location, rotation = pose(t)
@@ -125,6 +139,51 @@ def render(out, name, pose):
         scene.render.filepath = str(folder / f"f_{frame:04d}.png")
         bpy.ops.render.render(write_still=True)
     (folder / "truth.json").write_text(json.dumps(truth))
+
+
+def marker():
+    """A plain grey pad with a 2 x 2 black and white checker in its middle
+    CHECKER_PART of its width: the checker's centre is the one strong corner
+    near it, so detection puts a track there."""
+    n = 100
+    arr = np.full((n, n, 4), 0.5, dtype=np.float32)
+    lo, mid, hi = (round(n * (1 + k * CHECKER_PART) / 2) for k in (-1, 0, 1))
+    arr[lo:hi, lo:hi, :3] = 0.04
+    arr[lo:mid, lo:mid, :3] = 0.96
+    arr[mid:hi, mid:hi, :3] = 0.96
+    arr[..., 3] = 1.0
+    img = bpy.data.images.new("marker", n, n, alpha=False)
+    img.pixels = arr.ravel()
+    img.pack()
+    return img
+
+
+def build_ground():
+    """A textured ground at Z = 0, boxes on it at several depths, and two
+    markers on it whose centres are marker_distance apart."""
+    scene = bpy.context.scene
+    for obj in list(scene.objects):
+        if obj is not scene.camera:
+            bpy.data.objects.remove(obj)
+    mat = bpy.data.materials["speckle"]
+    add(bpy.ops.mesh.primitive_plane_add, mat, 5.0, size=20, location=(0, 5, 0))
+    for x, y, size in GROUND_BOXES:
+        add(
+            bpy.ops.mesh.primitive_cube_add,
+            mat,
+            size=size,
+            location=(x, y, size / 2),
+            rotation=(0, 0, math.radians(25 * x)),
+        )
+    mark = material(marker())
+    for x, y in MARKERS:
+        add(bpy.ops.mesh.primitive_plane_add, mark, size=MARKER_PAD, location=(x, y, 0.002))
+
+
+def survey(t):
+    position = Vector((-0.8 + 1.6 * t, -0.2 * math.sin(math.pi * t), 1.4 + 0.5 * t))
+    rotation = (55 + 3 * math.sin(math.pi * t), 0, 8 - 16 * t)
+    return position, rotation
 
 
 def travel(t):
@@ -143,6 +202,14 @@ def main():
     build_scene()
     render(out, "motion", travel)
     render(out, "rotate", turn)
+    build_ground()
+    render(
+        out,
+        "ground",
+        survey,
+        markers=[list(m) for m in MARKERS],
+        marker_distance=math.dist(*MARKERS),
+    )
 
 
 main()

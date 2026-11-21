@@ -1,0 +1,165 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+from conftest import BLENDER_TIMEOUT, ROOT, blender_binary, printed, run_blender, track
+
+REFUSED = 2
+
+
+def shell(name, *args):
+    """Run bin/NAME with args and return the finished process."""
+    return subprocess.run(
+        [sys.executable, str(ROOT / "bin" / name), *map(str, args)],
+        capture_output=True,
+        text=True,
+        timeout=BLENDER_TIMEOUT,
+        env={**os.environ, "BLENDER": blender_binary()},
+    )
+
+
+def done(name, *args):
+    proc = shell(name, *args)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    blend = args[0]
+    return json.loads(blend.with_name(f"{blend.stem}-{name}.json").read_text())
+
+
+def measure(blend, truth):
+    output = run_blender(blend, "-P", ROOT / "tests/blender/measure_ground.py", "--", truth)
+    return printed(output, "GROUND ")
+
+
+def steps(blend, *calls):
+    output = run_blender(blend, "-P", ROOT / "tests/blender/steps.py", "--", json.dumps(calls))
+    return printed(output, "STEPS ")
+
+
+@pytest.fixture(scope="module")
+def ground(clips, tmp_path_factory):
+    """The solved ground clip and what the truth says about its tracks."""
+    out = tmp_path_factory.mktemp("ground")
+    track(clips / "ground" / "f_0001.png", out)
+    truth = clips / "ground" / "truth.json"
+    blend = out / "f_0001.blend"
+    facts = measure(blend, truth)
+    assert all(m["gap_px"] < 4 for m in facts["markers"]), facts["markers"]
+    facts["distance"] = json.loads(truth.read_text())["marker_distance"]
+    return blend, truth, facts
+
+
+def copy(blend, name):
+    """A copy beside blend, so the clip's relative path still resolves."""
+    target = blend.with_name(f"{name}.blend")
+    shutil.copy(blend, target)
+    return target
+
+
+def oriented(ground, name):
+    blend, _, facts = ground
+    target = copy(blend, name)
+    found = done("surface", target, "--find")
+    a, b = (m["track"] for m in facts["markers"])
+    done("scale", target, a, b, facts["distance"])
+    return target, found
+
+
+def test_found_surface_and_scale_put_the_camera_at_its_true_height(ground):
+    _, truth, facts = ground
+    blend, found = oriented(ground, "height")
+
+    on_plane = set(found["tracks"]["used"] + found["tracks"]["rejected"])
+    assert not on_plane & set(facts["raised"])
+    assert len(on_plane & set(facts["ground"])) >= 0.95 * len(facts["ground"])
+
+    result = measure(blend, truth)
+    assert result["units"] == "METRIC"
+    for row in result["camera"]:
+        assert row["height"] == pytest.approx(row["true"], rel=0.05), row
+        assert row["up_deg"] < 2.0, row
+
+
+def test_scale_before_surface_gives_the_same_scene(ground):
+    blend, _, facts = ground
+    a, b = (m["track"] for m in facts["markers"])
+    names = facts["ground"]
+    out = steps(
+        blend,
+        ["surface", names],
+        ["scale", a, b, facts["distance"]],
+        ["cameras"],
+        ["clear"],
+        ["scale", a, b, facts["distance"]],
+        ["surface", names],
+        ["cameras"],
+    )
+    assert out[1]["result"] == out[4]["result"]
+    np.testing.assert_allclose(out[2]["result"], out[6]["result"], atol=1e-5)
+
+
+def test_refused_steps_change_nothing(ground):
+    blend, _, facts = ground
+    a, b = facts["ground"][:2]
+    out = steps(
+        blend,
+        ["state"],
+        ["surface", [a, b]],
+        ["scale", a, "no such track", 1.0],
+        ["drop", 4, 0.1, 0.5, 1],
+        ["state"],
+    )
+    assert [o.get("refused", "")[:12] for o in out[1:4]] == [
+        "Select 3 or ",
+        "no track nam",
+        "Set a surfac",
+    ]
+    assert out[0]["result"] == out[4]["result"]
+
+    m, n = (m["track"] for m in facts["markers"])
+    out = steps(
+        blend,
+        ["detach"],
+        ["state"],
+        ["surface", facts["ground"]],
+        ["scale", m, n, facts["distance"]],
+        ["drop", 4, 0.1, 0.5, 1],
+        ["state"],
+    )
+    assert {o.get("refused") for o in out[2:5]} == {
+        "the scene has no camera that follows the solve"
+    }
+    assert out[1]["result"] == out[5]["result"]
+
+    before = blend.read_bytes()
+    proc = shell("surface", blend, a, b)
+    assert proc.returncode == REFUSED, proc.stdout + proc.stderr
+    assert "refused: Select 3 or more tracks" in proc.stdout
+    assert blend.read_bytes() == before
+
+
+def test_dropped_cubes_rest_on_the_surface_and_a_second_drop_replaces_the_first(ground):
+    _, truth, _ = ground
+    blend, _ = oriented(ground, "drop")
+
+    done("drop", blend, "--count", 6, "--size", 0.15, "--seed", 1)
+    first = measure(blend, truth)
+    second_report = done("drop", blend, "--count", 4, "--size", 0.2, "--seed", 2)
+    second = measure(blend, truth)
+
+    cubes = second["cubes"]
+    assert sorted(c["name"] for c in cubes) == sorted(c["name"] for c in second_report["cubes"])
+    assert len(cubes) == 4
+    for cube in cubes:
+        assert cube["size"] == pytest.approx(0.2)
+        assert -1e-4 * cube["size"] <= cube["lowest"] <= 0.02 * cube["size"], cube
+    kept = {c["name"] for c in first["cubes"]} | {c["name"] for c in cubes}
+    assert set(first["objects"]) - kept == set(second["objects"]) - kept
+
+    preview = done("preview", blend, "--samples", 2, "--percentage", 25)
+    assert preview["resolution"] == [160, 90]
+    assert blend.with_name("drop-preview.mp4").stat().st_size > 0
+    assert blend.with_name("drop-preview.png").stat().st_size > 0

@@ -10,7 +10,7 @@ package, `blender_tools`.
 | Path                                                      | What it holds                                                                                                      |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | [`blender_tools/`](../blender_tools/)                     | The shared package. It is built into a wheel that every extension bundles.                                         |
-| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, scale, drop and planar steps.                             |
+| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, densify, scale, drop and planar steps.                    |
 | [`extensions/track_solve/`](../extensions/track_solve/)   | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version. |
 | [`bin/`](../bin/)                                         | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                    |
 | [`tools/build.py`](../tools/build.py)                     | Builds every extension and the extension repository into `dist/`.                                                  |
@@ -235,3 +235,48 @@ Deform and an Alpha Over for each stored planar track. The Alpha Over factor is
 keyed to 0 on that track's failed frames: a muted plane marker does not stop
 Plane Track Deform from drawing. The scene keeps a summary of each planar track
 under `tracksolve_planar`, which the panel shows and the group is rebuilt from.
+
+## Surface and scale
+
+The surface, scale and drop steps keep what they measured as JSON in scene
+properties named `tracksolve_*`, and rebuild the scene from them. A refused step
+raises `ValueError` and leaves them as they were.
+
+1. Solved points are the tracks' bundles plus the points Densify placed,
+   `tracksolve_points`, in the solve's space. Densify's tracks have no bundle: a
+   bundle is read-only, and only a camera solve sets it, which would move the
+   cameras.
+2. Find Surface ([`plane.ranked_planes`](../tracksolve/plane.py)) samples planes
+   through random triples of points with a fixed seed, so a run is repeatable.
+   Its inlier distance is 1% of the median distance from the cameras' mean
+   position to the points. Each plane keeps the largest patch of its inliers
+   with no gap over 100 inlier distances, so a far wall that shares the plane
+   does not join it. A plane with a camera on or behind it, or with a point seen
+   through its outline from a camera, is not a surface. The facing compares the
+   plane's normal with the cameras' mean up axis. The ranked list goes to
+   `tracksolve_found`.
+3. Set Surface fits the plane to the chosen tracks and writes
+   `tracksolve_surface`: the rigid matrix from the solve's space to the
+   surface's, with Z = 0 on the plane, and the outline of its points.
+4. Densify ([`densify.py`](../tracksolve/densify.py)) projects the outline into
+   every 4th solved frame and detects features inside it. It tracks them, then
+   triangulates each through the fixed solved cameras with
+   [`rays`](../tracksolve/rays.py), which projects and undistorts through the
+   clip's [`Lens`](../blender_tools/lens.py). A point is kept when its
+   reprojection error is at most 1 px or 3 times the solve's average error,
+   whichever is larger, and it lies within the fit's RMS of the plane. The rest
+   are deleted, and Set Surface runs again on the old and new tracks. Densify's
+   counts go into `tracksolve_surface` under `densify`, so the panel shows them
+   until the surface is set again. If that Set Surface refuses, for example
+   because a clicked scale cannot be cast onto the new plane, Densify deletes
+   the tracks it added and restores the points, the surface, the selection and
+   the frame. A refused Densify changes nothing.
+5. Scale stores `tracksolve_scale`: a factor from solve units to metres. Two
+   tracks give it from their bundles. Two clicked points give it from the rays
+   through them cast onto the surface plane, so a clicked scale is measured
+   again whenever the surface changes.
+6. The scene camera's parent, Scene Origin, gets the surface matrix times the
+   scale. The camera keeps following the solve under it.
+
+[`lengths`](../tracksolve/lengths.py) holds the presets and sheet sizes. It is
+plain Python, so `bin/scale` lists the presets without numpy.

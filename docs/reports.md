@@ -57,16 +57,38 @@ The numbers behind the verdict:
 | `plate`         | The folder of undistorted frames, the frame count and the first frame.                                                               |
 | `round_trip_px` | RMS and worst distance, over a grid of pixels 8 apart, from each pixel to where the redistort map returns it from the undistort map. |
 
-## Surface and drop reports
+## Surface report
 
-The surface report gives these in its `units`, `metres` or `solve units`:
+It gives these in its `units`, `metres` or `solve units`:
 
-| Key             | Meaning                                                           |
-| --------------- | ----------------------------------------------------------------- |
-| `points`        | Tracks used for the fit, and tracks rejected as off the plane.    |
-| `residual`      | RMS and worst distance of the used tracks from the plane.         |
-| `camera_height` | Camera height above the surface: first, last, lowest and highest. |
-| `plane`         | The size and extent of the plane on the surface.                  |
+| Key             | Meaning                                                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `points`        | Tracks used for the fit, and tracks rejected as off the plane.                                                                       |
+| `residual`      | RMS and worst distance of the used tracks from the plane.                                                                            |
+| `camera_height` | Camera height above the surface: first, last, lowest and highest.                                                                    |
+| `plane`         | The size and extent of the plane on the surface.                                                                                     |
+| `ranked`        | With `--find`: each plane's tracks, points, RMS, area, facing, tilt and roll, the `default` and the `pick`, both from 0.             |
+| `densify`       | With `--densify`: features detected, too short, not placed, off the plane, and added, with the RMS and point count before and after. |
+
+## Scale report
+
+The scale report from clicked points has empty `tracks`. It gives the `frame`,
+the `pixels` and `corners` from the frame's bottom left, as Blender's markers
+are, the `preset` and `length_m`. With corners, `sheet_check` gives each side
+and the long and short sides' errors as fractions.
+
+The presets and their lengths in metres:
+
+| Preset         | Length | What                 |
+| -------------- | ------ | -------------------- |
+| `a4-long`      | 0.297  | A4 long side         |
+| `a4-short`     | 0.210  | A4 short side        |
+| `a4-diagonal`  | 0.3637 | A4 diagonal          |
+| `letter-long`  | 0.2794 | US letter long side  |
+| `letter-short` | 0.2159 | US letter short side |
+| `card-long`    | 0.0856 | bank card long side  |
+
+## Drop report
 
 The drop report lists where each cube starts and where it is on the last frame.
 `resting` counts the cubes at rest on the surface.

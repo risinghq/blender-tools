@@ -16,12 +16,12 @@ solved one.
 The solved lens leaves Blender as ST-maps that undistort and redistort the
 footage in a compositor such as Nuke, and as an undistorted copy of the footage.
 
-After a solve, the tool puts a plane on a real surface in the footage, such as a
-table, and sets the scene's scale in metres from two tracks a known distance
-apart. It reports the camera's height above that surface. It then drops
-rigid-body cubes onto the plane and renders them, with their shadows, over the
-footage. It also pins an image or a video to a flat thing in the footage, such
-as a phone or monitor screen.
+After a solve, the tool finds the real surfaces in the footage, such as a table,
+and puts a plane on one. It sets the scale in metres from two tracks or two
+clicked points a known length apart, and reports the camera's height above the
+surface. It then drops rigid-body cubes onto the plane and renders them, with
+their shadows, over the footage. It also pins an image or a video to a flat
+thing in the footage, such as a phone or monitor screen.
 
 ## Install
 
@@ -186,17 +186,19 @@ It writes a JSON report beside the `.blend`, named after it and the command:
 `clip-surface.json`, `clip-scale.json`, `clip-drop.json` or `clip-preview.json`.
 
 ```sh
-bin/surface out/clip.blend --find
-bin/scale out/clip.blend Track.012 Track.031 0.297
+bin/surface out/clip.blend --find --densify
+bin/scale out/clip.blend --frame 1 --points 1016,742 1795,812 --preset a4-diagonal
 bin/drop out/clip.blend --count 12 --size 0.06
 bin/preview out/clip.blend
 ```
 
-- `bin/surface` fits the surface to 3 or more named tracks, or with `--find` to
-  the largest plane among the solved points. The surface becomes Z = 0, with +Z
-  toward the camera.
-- `bin/scale` makes the scene metric: the two named tracks are the given length
-  apart, in metres. Until then every distance is in solve units.
+- `bin/surface --find` ranks up to 5 planes and prints each one's points, RMS,
+  area and facing. It picks the largest floor, as cubes need ground, or plane N
+  with `--pick N`; 3 or more track names fit those tracks instead. The surface
+  becomes Z = 0, with +Z toward the camera. `--densify` adds more points on it.
+- `bin/scale` makes the scene metric from two tracks and their distance, or two
+  points on a frame, `--frame F --points X,Y X,Y` from the top left, and
+  `--length` or a [`--preset`](docs/reports.md#scale-report).
 - `bin/drop` drops cubes onto the surface from above the frame and bakes their
   fall. Each cube lands where the camera sees it from the first frame until it
   is down. Running it again replaces the earlier cubes. Without a scale it still
@@ -213,11 +215,11 @@ After Track and Solve, the Auto Track panel has three more sections. A button
 that cannot run is greyed out, and its tooltip says why. Each section shows its
 last result.
 
-- Surface: Find Surface selects the tracks of the largest plane among the solved
-  points. Check or change the selection, then press Set Surface, which needs 3
-  or more selected tracks. A translucent plane shows the fit in the 3D view.
-- Scale: select exactly 2 tracks, enter the real length between them in metres
-  and press Set Scale.
+- Surface: Find Surface lists the ranked planes and selects the default one's
+  tracks; a plane's button selects its tracks. Set Surface needs 3 or more
+  selected tracks and shows the fit as a translucent plane. Densify adds more.
+- Scale: pick or type a known length. Set Scale uses 2 selected tracks; Click 2
+  Points takes two clicks on the surface, four with Sheet Check.
 - Drop: set the count, cube size, drop height and seed, and press Drop Cubes.
   This also sets the scene up to render. Render the animation to get the footage
   with the cubes and their shadows.

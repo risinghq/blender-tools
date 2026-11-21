@@ -20,6 +20,7 @@ HOLDOUT_FRAME = 1
 TOP_FRAME = 60
 CUBE = 0.3
 CHANGED = 0.02
+ROOM_DEPTH = 0.5
 
 
 def in_camera(matrix, point):
@@ -124,6 +125,30 @@ def test_a_wall_proxy_stops_cubes_that_slide_into_it(motion):
         assert gap >= -0.02 * CUBE, (name, gap)
 
 
+def test_a_clicked_room_floor_is_as_deep_as_the_clicks_and_catches_a_cube_off_the_edge(ground):
+    _, truth_path, _ = ground
+    blend, _ = oriented(ground, "room-floor")
+    truth = json.loads(truth_path.read_text())
+    scale = true_scale(blend, truth_path)
+    _, _, corners = true_box(truth, BOX)
+    edge = corners[0]
+    below = edge - [0.0, 0.0, ROOM_DEPTH]
+    clicks = [",".join(f"{v:.3f}" for v in p) for p in true_pixels(truth, 1, [edge, below])]
+
+    room = done("proxy", blend, "--floor", 1, *clicks)["room_floor"]
+    assert room["from"] == "clicks", room
+    assert room["depth"] * scale == pytest.approx(ROOM_DEPTH, rel=0.02), room
+
+    out = steps(
+        blend,
+        ["objects", 1, CUBE, 0.2, 1, {}],
+        ["fall", "Cube 01", 0.2],
+        ["lowest", [0.0, 0.0, -room["depth"]], [0.0, 0.0, 1.0]],
+    )
+    gap = out[2]["result"]["Cube 01"]
+    assert -0.02 * CUBE <= gap <= 0.02 * CUBE, (out[1], gap, room)
+
+
 def test_a_collection_from_another_file_drops_with_a_shape_for_each_geometry(ground):
     blend, _ = oriented(ground, "collection")
     out = steps(blend, ["library", "mix"])
@@ -191,6 +216,7 @@ def test_rerunning_drop_replaces_legacy_cubes(ground):
                 ["proxy", [99], 0.05],
                 ["proxy", [1], -1],
                 ["proxy", [], 0.05, [["Nothing", "Track", "Track.001"]]],
+                ["proxy", [], 0.05, [], 0],
                 ["holdout", 1, [[100, 300], [200, 300], [300, 300]], "box", 0.3],
                 ["holdout", 1, [[100, 300], [200, 300]], "box", 0.3],
                 ["holdout", 1, [[100, 300], [200, 300], [200, 250]], "box", None],
@@ -211,6 +237,7 @@ def test_rerunning_drop_replaces_legacy_cubes(ground):
                 "pick planes from 1 to",
                 "the margin cannot be below 0",
                 "no solved track named Nothing",
+                "the room floor's depth must be above 0",
                 "the 3 corners lie on a line",
                 "a box takes 3 or 4 footprint corners (2 given)",
                 "Enter the object's height",

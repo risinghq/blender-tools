@@ -226,6 +226,30 @@ def _proxy(parser):
         default=PROXY_MARGIN,
         help=f"grow each outline this far, in the scene's units (default {PROXY_MARGIN})",
     )
+    floor = parser.add_mutually_exclusive_group()
+    floor.add_argument(
+        "--floor-depth",
+        type=float,
+        metavar="D",
+        help="add the room's floor this far below the surface, in the scene's units",
+    )
+    floor.add_argument(
+        "--floor",
+        nargs=3,
+        metavar=("F", "X,Y", "X,Y"),
+        help="add the room's floor from a frame, a point on the surface's edge and the "
+        "point on the floor straight below it, in pixels from the frame's top left",
+    )
+
+
+def _proxy_error(args):
+    if args["floor"] is None:
+        return None
+    try:
+        args["floor"] = _frame_points(args["floor"])
+    except argparse.ArgumentTypeError as e:
+        return str(e)
+    return None
 
 
 def _holdout(parser):
@@ -419,6 +443,10 @@ def arguments(name, argv):
             args["length"] = args.pop("real")
         else:
             args.pop("real")
+    if name == "proxy":
+        error = _proxy_error(args)
+        if error:
+            parser.error(error)
     if name == "holdout":
         error = _holdout_error(args)
         if error:

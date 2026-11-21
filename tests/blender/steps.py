@@ -11,7 +11,8 @@ scale to a frame the solve has no camera for, "tilt" turns the stored
 surface about its X axis, "footage" points the clip at other images of
 the same shot, and "save" writes a copy beside the file.
 "gravity" sets the scene's gravity, "place" takes a dropped body out of
-the simulation and stands it on the surface at a point, "matte" stands a
+the simulation and stands it on the surface at a point, "fall" moves one
+past the surface's edge and bakes the drop again, "matte" stands a
 grey diffuse cube on the surface, "pixels" projects points through the
 scene camera, "render" writes
 frames of the composite, with objects hidden from it, and "lowest" gives
@@ -27,13 +28,20 @@ from pathlib import Path
 import bmesh
 import bpy
 import numpy as np
+from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from blender_tools.footage import SRGB, Frames  # noqa: E402
 from blender_tools.lens_maps import clip_lens  # noqa: E402
 from tracksolve.densify import densify  # noqa: E402
-from tracksolve.drop import _free_bake, _rigid_world, drop_cubes, drop_objects  # noqa: E402
+from tracksolve.drop import (  # noqa: E402
+    _bake,
+    _free_bake,
+    _rigid_world,
+    drop_cubes,
+    drop_objects,
+)
 from tracksolve.layout import add_holdout, remove_holdout, set_proxies  # noqa: E402
 from tracksolve.render import setup_render  # noqa: E402
 from tracksolve.scene import (  # noqa: E402
@@ -42,6 +50,7 @@ from tracksolve.scene import (  # noqa: E402
     DROPPED_BEFORE,
     ROLE_KEY,
     SCALE_KEY,
+    SURFACE,
     SURFACE_KEY,
     store,
     stored,
@@ -161,6 +170,20 @@ def place(scene, clip, name, point):
     obj.rotation_quaternion = (1, 0, 0, 0)
     obj.location = (point[0], point[1], obj.dimensions[2] / 2)
     scene.frame_set(scene.frame_start)
+    return [round(v, 6) for v in obj.location]
+
+
+def fall(scene, clip, name, height):
+    """Move the dropped body name, upright, past the surface plane's +X
+    edge by its own size, height above the surface, and bake the drop
+    again with it still in the simulation."""
+    _free_bake(scene)
+    surface = tagged(SURFACE)[0]
+    edge = max((surface.matrix_world @ Vector(c)).x for c in surface.bound_box)
+    obj = bpy.data.objects[name]
+    obj.rotation_quaternion = (1, 0, 0, 0)
+    obj.location = (edge + obj.dimensions[0], surface.matrix_world.translation.y, height)
+    _bake(scene, _rigid_world(scene))
     return [round(v, 6) for v in obj.location]
 
 
@@ -315,11 +338,14 @@ STEPS = {
     "objects": lambda s, c, count, size, height, seed, **kw: drop_objects(
         s, c, count, size, height, seed, **kw
     ),
-    "proxy": lambda s, c, planes, margin, tracks=(): set_proxies(s, c, planes, margin, tracks),
+    "proxy": lambda s, c, planes, margin, tracks=(), depth=None: set_proxies(
+        s, c, planes, margin, tracks, depth
+    ),
     "holdout": holdout,
     "unhold": lambda s, c, name: remove_holdout(s, c, name),
     "gravity": gravity,
     "place": place,
+    "fall": fall,
     "matte": matte,
     "pixels": pixels,
     "render": render,

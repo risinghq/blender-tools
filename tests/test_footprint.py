@@ -4,6 +4,7 @@ import pytest
 from tracksolve.footprint import (
     box_footprint,
     circle_footprint,
+    depth_below,
     grown,
     top_height,
     wall_points,
@@ -78,6 +79,25 @@ def test_a_ray_through_the_near_top_edge_gives_the_height(shape):
     assert top_height(eye, edge - eye, shape) == pytest.approx(0.7)
     with pytest.raises(ValueError, match="not above the footprint"):
         top_height(eye, np.array([2.0, 1.0, -0.2]), shape)
+
+
+@pytest.mark.parametrize(
+    "below, message",
+    [
+        pytest.param([1.0, 0.0, -0.4], None, id="below the edge"),
+        pytest.param([1.0, 0.0, 0.3], "not below the edge", id="above the edge"),
+        pytest.param([-3.0, 0.0, -0.4], "behind the camera", id="behind the camera"),
+        pytest.param([-2.0, 0.0, -2.0], "straight down", id="straight down"),
+    ],
+)
+def test_the_room_floor_is_where_the_floor_click_passes_under_the_edge(below, message):
+    eye = np.array([-2.0, 0.0, 2.0])
+    ray = np.asarray(below) - eye
+    if message is None:
+        assert depth_below([1.0, 0.0], eye, ray) == pytest.approx(0.4)
+        return
+    with pytest.raises(ValueError, match=message):
+        depth_below([1.0, 0.0], eye, ray)
 
 
 def test_grown_rings_each_point_with_a_polygon_that_holds_the_margin():

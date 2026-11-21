@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 
+import pytest
 from conftest import ROOT, blender_binary, printed, run_blender
 
 
@@ -34,6 +35,7 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     assert results.pop("densify_ready") is True
     assert results.pop("clicked_frame") == 1
     assert results.pop("rectangle") == [["1"], [1.0, 0.5]]
+    depth = results.pop("room_floor_depth")
     assert results.pop("light_after_clear") is None
     assert "Click a shadow pair first" in results.pop("bake_in_shadows_mode")
     assert results.pop("light_after_bake") is None
@@ -46,6 +48,9 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     assert steps["surface"]["units"] == steps["drop"]["units"] == "metres"
     assert steps["drop"]["count"] == len(steps["drop"]["cubes"]) == 3
     assert [p["facing"] for p in steps["proxies"]["planes"]] == ["wall"]
+    room = steps["proxies"]["room_floor"]
+    assert room["from"] == "clicks" and room["depth"] > 0, room
+    assert depth == pytest.approx(room["depth"], rel=1e-5), (depth, room)
     assert [h["name"] for h in steps["holdouts"]] == ["Holdout 1"]
     assert [p["on"] for p in steps["light"]["pairs"]] == ["holdout Holdout 1"]
     assert steps["light"]["fitted"]["kind"] == "sun"

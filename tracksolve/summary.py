@@ -152,6 +152,10 @@ def proxy_lines(proxies):
         width, height = p["size"]
         origin = f"plane {p['plane']}" if p["plane"] else f"{p['points']} named tracks"
         lines.append(f"Wall from {origin} ({p['facing']}): {_n(width)} x {_n(height)} {unit}")
+    room = proxies["room_floor"]
+    if room:
+        shown = "clicked" if room["from"] == "clicks" else "typed"
+        lines.append(f"Room floor: {_n(room['depth'])} {unit} below the surface ({shown})")
     return lines
 
 

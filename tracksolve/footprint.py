@@ -1,6 +1,7 @@
 """The shapes that stand in for the real room: footprints of real objects
-on the surface, the height a click on an object's top edge gives, and the
-outlines of the planes around the surface. Plain numpy, no bpy.
+on the surface, the height a click on an object's top edge gives, the depth
+of the room's floor below the surface, and the outlines of the planes
+around the surface. Plain numpy, no bpy.
 
 Footprints are 2D, in the surface's frame, with the surface's normal as Z.
 """
@@ -129,6 +130,28 @@ def top_height(origin, ray, shape):
     if height <= 0:
         raise ValueError("the top click meets the object at or below the surface")
     return height
+
+
+def depth_below(edge_xy, origin, ray):
+    """How far below the surface the ray from origin along ray, in the
+    surface's frame, passes the vertical line through edge_xy: the depth
+    of the room's floor when edge_xy is on the surface's edge and the ray
+    was clicked through the floor straight below it.
+
+    Refuses with ValueError when the ray runs along the vertical, passes it
+    behind the camera, or passes it at or above the surface."""
+    origin, ray = np.asarray(origin, float), np.asarray(ray, float)
+    across = np.asarray(edge_xy, float) - origin[:2]
+    flat = ray[:2]
+    if flat @ flat < MIN_SIDE**2:
+        raise ValueError("the floor click looks straight down, which sets no depth")
+    t = float(across @ flat / (flat @ flat))
+    if t <= 0:
+        raise ValueError("the floor click passes the edge behind the camera")
+    depth = -float(origin[2] + t * ray[2])
+    if depth <= 0:
+        raise ValueError("the floor click is not below the edge point")
+    return depth
 
 
 def wall_frame(points, cameras):

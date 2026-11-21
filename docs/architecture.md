@@ -379,7 +379,14 @@ makes each one a passive rigid body. The panel's Layout section, `bin/proxy` and
    toward the cameras. When the plane is upright enough, its outline reaches
    down to the surface. [`footprint`](../tracksolve/footprint.py) grows the
    outline by the margin and is plain numpy.
-3. Add Holdout stores each holdout in `tracksolve_holdouts`, in the solve's
+3. The room floor is a square plane below the surface, so a body that falls off
+   the edge lands. Set Proxies stores its depth in solve units, typed or from
+   two clicks on one frame: a point on the surface's edge, cast onto the
+   surface, and the floor straight below it. The depth is where the ray through
+   the floor click passes under the edge point. The square reaches `FLOOR_SPAN`
+   times the larger of the surface's width and the depth past the surface on
+   each side.
+4. Add Holdout stores each holdout in `tracksolve_holdouts`, in the solve's
    space. The footprint clicks on one frame are cast onto the surface through
    the clip's [`Lens`](../blender_tools/lens.py). Three corners are completed as
    a rectangle; four give any convex quad. A cylinder takes its centre and a rim
@@ -387,7 +394,7 @@ makes each one a passive rigid body. The panel's Layout section, `bin/proxy` and
    gives the height: the height at which the ray through it enters the side of
    the upright shape over the footprint. A rectangle collides as a box, a quad
    as its convex hull, and a cylinder as a cylinder.
-4. `rebuild` makes every one of these again in the scene's space whenever the
+5. `rebuild` makes every one of these again in the scene's space whenever the
    surface or the scale changes, and the proxy report with it. Set Proxies and
    Add Holdout remove an earlier drop, whose bake no longer fits the room.
 

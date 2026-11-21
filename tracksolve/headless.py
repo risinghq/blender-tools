@@ -124,7 +124,19 @@ def scale(job):
 
 def proxy(job):
     scene, clip = _solved()
-    report = set_proxies(scene, clip, job["planes"], job["margin"], job["tracks"])
+    clicks = None
+    if job.get("floor"):
+        frame, edge, below = job["floor"]
+        clicks = (frame, *_bottom_left(clip, [edge, below]))
+    report = set_proxies(
+        scene,
+        clip,
+        job["planes"],
+        job["margin"],
+        job["tracks"],
+        floor_depth=job.get("floor_depth"),
+        floor_clicks=clicks,
+    )
     for line in proxy_lines(report):
         say(line)
     save_blend(bpy.data.filepath)

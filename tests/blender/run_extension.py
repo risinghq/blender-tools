@@ -8,7 +8,8 @@ Presses Track and Solve, then Find Surface and Set Surface, checks that
 Densify is enabled without pressing it, then presses Click 2 Points on two
 of the surface's markers, Click 4 Corners on four of them as a 1 x 0.5 m
 rectangle, Set Scale on two of the surface's tracks, Set Proxies with the
-first wall kept, Add Holdout over three of those corners at a typed height,
+first wall kept, Click Room Floor on a corner of the rectangle and a point
+40 pixels below it, Add Holdout over three of those corners at a typed height,
 Click Shadow Pair on the holdout's top and a point on the surface in front
 of it, Clear Light, saves the scene as BLEND and presses Bake Environment
 in Shadow Pairs mode with no pair, clicks the shadow pair again, Drop
@@ -107,6 +108,12 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     wall = next(i for i, p in enumerate(planes) if p["facing"] == "wall")
     scene.tracksolve.layout_keep[wall] = True
     results["set_proxies"] = sorted(bpy.ops.tracksolve.set_proxies())
+    edge = corners[0]["co"]
+    below = {"name": "1", "co": (edge[0], edge[1] - 40)}
+    results["click_room_floor"] = sorted(
+        bpy.ops.tracksolve.click_room_floor(frame=frame, points=[corners[0], below])
+    )
+    results["room_floor_depth"] = scene.tracksolve.layout_floor_depth
     scene.tracksolve.holdout_height = 0.3
     results["add_holdout"] = sorted(bpy.ops.tracksolve.add_holdout(frame=frame, points=corners[:3]))
     scene.frame_set(frame)

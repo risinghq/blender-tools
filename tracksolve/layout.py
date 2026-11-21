@@ -4,7 +4,8 @@ Each catches the shadows of what is dropped, hides what is behind it from
 the camera, so the footage shows through there, and stops a dropped body.
 The floor proxy is the surface plane, cut to the surface's outline. Walls
 are ranked planes the user keeps, or planes through tracks the user names.
-A holdout is a box or a cylinder over a real object's footprint on the
+The room floor is a wide plane below the surface, so a body that falls off
+the edge lands. A holdout is a box or a cylinder over a real object's footprint on the
 surface.
 
 Both store what they measured in the solve's space, so orient() rebuilds
@@ -58,6 +59,7 @@ SURFACE_COLOUR = (0.25, 0.65, 1.0, 0.35)
 PROXY_COLOUR = (0.95, 0.55, 0.15, 0.3)
 HOLDOUT_COLOUR = (0.85, 0.2, 0.55, 0.3)
 LEVEL = 0.7071
+FLOOR_SPAN = 5
 
 
 def _ring(points_xy):
@@ -148,6 +150,23 @@ def _wall(scene, clip, record, matrix, margin, eyes):
     return obj, ring, centroid, axes, extent
 
 
+def _room_floor(scene, ring, record):
+    """The room's floor: a square plane record's depth below the surface,
+    under the middle of ring, the surface plane's outline, and FLOOR_SPAN
+    times the larger of its width and the depth on each side of it."""
+    depth = record["depth_solve"] * scale_factor(scene)
+    ring = np.asarray(ring, float)
+    middle = (ring.min(axis=0) + ring.max(axis=0)) / 2
+    half = FLOOR_SPAN * max(float(np.ptp(ring, axis=0).max()), depth)
+    corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
+    mesh = bpy.data.meshes.new("Proxy Room Floor")
+    mesh.from_pydata(
+        [(middle[0] + x, middle[1] + y, -depth) for x, y in corners], [], [(0, 1, 2, 3)]
+    )
+    mesh.update()
+    return _stand_in(scene, PROXY, mesh.name, mesh, PROXY_COLOUR, "MESH"), depth
+
+
 def _facing(normal):
     if normal[2] > LEVEL:
         return "floor"
@@ -208,10 +227,14 @@ def rebuild(scene, clip):
     surface = stored(scene, SURFACE_KEY)
     if not surface or camera_refusal(scene, clip):
         return
-    _surface_plane(scene, _floor_ring(scene, surface["measured"]))
+    ring = _floor_ring(scene, surface["measured"])
+    _surface_plane(scene, ring)
     matrix = scene_matrix(scene)
     factor = scale_factor(scene)
     proxies = stored(scene, PROXY_KEY)
+    if proxies and proxies.get("room_floor"):
+        obj, depth = _room_floor(scene, ring, proxies["room_floor"])
+        proxies["room_floor"].update({"object": obj.name, "depth": round(depth, 6)})
     if proxies:
         eyes = _cameras_in_scene(scene, clip)
         margin = proxies["margin_solve"] * factor
@@ -277,15 +300,44 @@ def _tracks_refusal(scene, clip, tracks):
     return None
 
 
-def proxy_refusal(scene, clip, planes, margin, tracks=()):
+def _room_record(scene, clip, depth, clicks):
+    """The room floor's record from a depth in the scene's units, or from
+    clicks (frame, edge, below): a pixel on the surface's edge and one on
+    the room's floor straight below it, origin bottom left. None for
+    neither. Refuses with ValueError."""
+    if depth is not None and clicks is not None:
+        raise ValueError("give the room floor a depth or clicks, not both")
+    if depth is not None:
+        if depth <= 0:
+            raise ValueError("the room floor's depth must be above 0")
+        return {"from": "typed", "depth_solve": depth / scale_factor(scene)}
+    if clicks is None:
+        return None
+    frame, edge, below = clicks
+    measured = stored(scene, SURFACE_KEY)["measured"]
+    edge_xy = _to_surface(measured, cast_on_surface(scene, clip, frame, [edge]))[0, :2]
+    origin, ray = _top_ray(clip, measured, (frame, below))
+    return {
+        "from": "clicks",
+        "depth_solve": footprint.depth_below(edge_xy, origin, ray),
+        "frame": frame,
+        "pixels": [list(map(float, edge)), list(map(float, below))],
+    }
+
+
+def proxy_refusal(scene, clip, planes, margin, tracks=(), floor_depth=None, floor_clicks=None):
     """Why the proxy set cannot be built from the ranked planes numbered
-    planes, from 1, and the planes through each list of track names in
-    tracks, or None."""
+    planes, from 1, the planes through each list of track names in tracks,
+    and the room floor set_proxies takes, or None."""
     reason = _layout_refusal(scene, clip)
     if reason:
         return reason
     if margin < 0:
         return "the margin cannot be below 0"
+    try:
+        _room_record(scene, clip, floor_depth, floor_clicks)
+    except ValueError as e:
+        return str(e)
     reason = _tracks_refusal(scene, clip, tracks)
     if reason or not planes:
         return reason
@@ -308,20 +360,26 @@ def proxy_refusal(scene, clip, planes, margin, tracks=()):
     return None
 
 
-def set_proxies(scene, clip, planes=(), margin=MARGIN, tracks=()):
+def set_proxies(
+    scene, clip, planes=(), margin=MARGIN, tracks=(), floor_depth=None, floor_clicks=None
+):
     """Make the surface the floor proxy, cut to its outline grown by margin,
     in the scene's units, and the ranked planes numbered planes, from 1,
     and the plane through each list of track names in tracks, wall
     proxies, each cut to its tracks' outline grown by margin and carried
-    down to the surface.
+    down to the surface. A room floor goes floor_depth below the surface,
+    in the scene's units, or as deep as floor_clicks (frame, edge, below)
+    show: a pixel on the surface's edge and one on the room's floor
+    straight below it, origin bottom left.
 
     Replaces the proxy set. Refuses with ValueError and changes nothing
     when a step cannot run."""
     planes = [int(p) for p in planes]
     tracks = [list(dict.fromkeys(names)) for names in tracks]
-    reason = proxy_refusal(scene, clip, planes, margin, tracks)
+    reason = proxy_refusal(scene, clip, planes, margin, tracks, floor_depth, floor_clicks)
     if reason:
         raise ValueError(reason)
+    room = _room_record(scene, clip, floor_depth, floor_clicks)
     found = stored(scene, FOUND_KEY) or {"planes": []}
     records = []
     for number in planes:
@@ -333,7 +391,12 @@ def set_proxies(scene, clip, planes=(), margin=MARGIN, tracks=()):
     store(
         scene,
         PROXY_KEY,
-        {"margin_solve": margin / scale_factor(scene), "margin": margin, "planes": records},
+        {
+            "margin_solve": margin / scale_factor(scene),
+            "margin": margin,
+            "planes": records,
+            "room_floor": room,
+        },
     )
     rebuild(scene, clip)
     return proxy_report(scene)
@@ -366,12 +429,16 @@ def proxy_report(scene):
             "outline": [[round(v, 6) for v in p] for p in ring],
         }
     if not proxies:
-        return {"kept": False, "floor": floor, "planes": []}
+        return {"kept": False, "floor": floor, "room_floor": None, "planes": []}
     return {
         "kept": True,
         "units": _units(scene),
         "margin": proxies["margin"],
         "floor": floor,
+        "room_floor": {
+            k: v for k, v in (proxies.get("room_floor") or {}).items() if k != "depth_solve"
+        }
+        or None,
         "planes": [
             {**{k: v for k, v in p.items() if k != "tracks"}, "points": len(p["tracks"])}
             for p in proxies["planes"]

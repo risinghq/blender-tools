@@ -185,6 +185,9 @@ bin/preview out/clip.blend
 - `bin/proxy` makes the surface the floor, and the ranked planes `--planes`
   numbers walls; `--tracks NAME,NAME,...` fits a wall through 3 or more solved
   tracks. Each is cut to its points' outline grown by `--margin`.
+  `--floor-depth D` adds the room's floor D below the surface, so what rolls off
+  the edge lands; `--floor F X,Y X,Y` measures D from a point on the surface's
+  edge on frame F and the floor straight below it.
 - `bin/holdout` marks a real object: `--footprint` is 3 corners of its footprint
   on `--frame` (a rectangle) or 4 (any quad), or with `--shape cylinder` its
   centre and a rim point. `--height`, or a point on its near top edge, `--top`,
@@ -217,8 +220,11 @@ result.
   takes the 4 corners of a sheet or card and fits the surface to it as well.
   Corners clicked on more frames fit together.
 - Layout: tick the found planes to keep as walls, or Selected Tracks as a Wall,
-  and press Set Proxies. Add Holdout takes clicks on the object's footprint,
-  then, unless a height is typed, one on its top edge on another frame.
+  and press Set Proxies. A Room Floor depth adds the floor below the desk; the
+  button beside it measures the depth from a click on the surface's edge and one
+  on the floor straight below. Add Holdout takes clicks on the object's
+  footprint, then, unless a height is typed, one on its top edge on another
+  frame.
 - Drop: choose Cubes, an Object or a Collection, from this file or another, and
   press Drop. This also sets the scene up to render. Render the animation to get
   the footage with the objects and their shadows.

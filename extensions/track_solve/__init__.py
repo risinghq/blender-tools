@@ -523,31 +523,23 @@ class TRACKSOLVE_OT_set_proxies(bpy.types.Operator):
     def poll(cls, context):
         reason = _solved_refusal(context)
         if reason is None:
-            s = context.scene.tracksolve
-            reason = proxy_refusal(
-                context.scene,
-                _clip(context),
-                _kept_planes(context),
-                s.layout_margin,
-                _wall_tracks(context),
-            )
+            reason = proxy_refusal(context.scene, _clip(context), *_proxy_args(context))
         return _allowed(cls, reason)
 
     def execute(self, context):
-        s = context.scene.tracksolve
         return _run(
             self,
             context,
-            lambda: proxy_lines(
-                set_proxies(
-                    context.scene,
-                    _clip(context),
-                    _kept_planes(context),
-                    s.layout_margin,
-                    _wall_tracks(context),
-                )
-            ),
+            lambda: proxy_lines(set_proxies(context.scene, _clip(context), *_proxy_args(context))),
         )
+
+
+def _proxy_args(context, typed=True):
+    """The panel's proxy set: kept planes, margin, wall tracks and, when
+    typed, the room floor's depth, None for 0."""
+    s = context.scene.tracksolve
+    depth = s.layout_floor_depth if typed and s.layout_floor_depth > 0 else None
+    return _kept_planes(context), s.layout_margin, _wall_tracks(context), depth
 
 
 class TRACKSOLVE_OT_clear_proxies(bpy.types.Operator):
@@ -722,6 +714,96 @@ class TRACKSOLVE_OT_add_holdout(bpy.types.Operator):
                 )
             ),
         )
+
+
+class TRACKSOLVE_OT_click_room_floor(bpy.types.Operator):
+    """Click a point on the surface's edge, then the room's floor straight below it, and
+    set the proxies with the room floor that deep"""
+
+    bl_idname = "tracksolve.click_room_floor"
+    bl_label = "Click Room Floor"
+    bl_options = {"REGISTER", "UNDO"}
+
+    frame: bpy.props.IntProperty(
+        name="Frame", description="The clip frame both clicks are on", options={"SKIP_SAVE"}
+    )
+    points: bpy.props.CollectionProperty(
+        type=TRACKSOLVE_point,
+        name="Clicks",
+        description="The edge and floor clicks, in pixels from the bottom left",
+        options={"SKIP_SAVE"},
+    )
+
+    _over_footage = TRACKSOLVE_OT_add_holdout._over_footage
+    _click = TRACKSOLVE_OT_add_holdout._click
+    _end = TRACKSOLVE_OT_add_holdout._end
+
+    @classmethod
+    def poll(cls, context):
+        reason = _solved_refusal(context)
+        if reason is None:
+            reason = proxy_refusal(context.scene, _clip(context), *_proxy_args(context, False))
+        return _allowed(cls, reason)
+
+    def invoke(self, context, event):
+        self.area = context.area
+        self.region = next(r for r in self.area.regions if r.type == "WINDOW")
+        self.space = context.space_data
+        self.pivot = self.space.pivot_point
+        self.space.pivot_point = "CURSOR"
+        self.points.clear()
+        self.drawn = []
+        self.handler = bpy.types.SpaceClipEditor.draw_handler_add(
+            _draw_corners, (self.drawn, self.region), "WINDOW", "POST_PIXEL"
+        )
+        context.window_manager.modal_handler_add(self)
+        self._prompt()
+        return {"RUNNING_MODAL"}
+
+    def _prompt(self):
+        text = (
+            "Room floor: click a point on the surface's edge"
+            if not self.points
+            else "Room floor: click the floor straight below that point"
+        )
+        self.area.header_text_set(f"{text}. Esc cancels")
+        self.area.tag_redraw()
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+            return self._end(context, {"CANCELLED"})
+        if event.type != "LEFTMOUSE" or event.value != "PRESS" or not self._over_footage(event):
+            return {"PASS_THROUGH"}
+        view, pixel = self._click(context)
+        frame = self.space.clip_user.frame_current
+        if self.points and frame != self.frame:
+            self.points.clear()
+            self.drawn.clear()
+        self.frame = frame
+        self.points.add().co = pixel
+        self.drawn.append(view)
+        if len(self.points) < 2:
+            self._prompt()
+            return {"RUNNING_MODAL"}
+        return self._end(context, self.execute(context))
+
+    def execute(self, context):
+        edge, below = (tuple(p.co) for p in self.points)
+        planes, margin, tracks, _ = _proxy_args(context, False)
+
+        def step():
+            report = set_proxies(
+                context.scene,
+                _clip(context),
+                planes,
+                margin,
+                tracks,
+                floor_clicks=(self.frame, edge, below),
+            )
+            context.scene.tracksolve.layout_floor_depth = report["room_floor"]["depth"]
+            return proxy_lines(report)
+
+        return _run(self, context, step)
 
 
 class TRACKSOLVE_OT_remove_holdout(bpy.types.Operator):
@@ -1279,6 +1361,14 @@ class TRACKSOLVE_settings(bpy.types.PropertyGroup):
         min=0.0,
         precision=3,
     )
+    layout_floor_depth: bpy.props.FloatProperty(
+        name="Room Floor",
+        description="Add the room's floor this far below the surface, so bodies that fall "
+        "off the edge land. 0 adds none",
+        default=0.0,
+        min=0.0,
+        precision=3,
+    )
     holdout_footprint: bpy.props.EnumProperty(
         name="Footprint",
         description="How the object's footprint on the surface is clicked",
@@ -1571,6 +1661,9 @@ class TRACKSOLVE_PT_layout(_Section, bpy.types.Panel):
         layout.prop(s, "layout_selected")
         layout.prop(s, "layout_margin", text=f"Margin ({unit})")
         row = layout.row(align=True)
+        row.prop(s, "layout_floor_depth", text=f"Room Floor ({unit})")
+        row.operator(TRACKSOLVE_OT_click_room_floor.bl_idname, text="", icon="RESTRICT_SELECT_OFF")
+        row = layout.row(align=True)
         row.operator(TRACKSOLVE_OT_set_proxies.bl_idname, icon="MOD_SOLIDIFY")
         row.operator(TRACKSOLVE_OT_clear_proxies.bl_idname, icon="X")
         proxies = proxy_report(context.scene) if stored(context.scene, PROXY_KEY) else None
@@ -1697,6 +1790,7 @@ classes = (
     TRACKSOLVE_OT_drop_cubes,
     TRACKSOLVE_OT_set_proxies,
     TRACKSOLVE_OT_clear_proxies,
+    TRACKSOLVE_OT_click_room_floor,
     TRACKSOLVE_OT_add_holdout,
     TRACKSOLVE_OT_remove_holdout,
     TRACKSOLVE_OT_click_shadow_pair,

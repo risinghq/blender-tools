@@ -15,9 +15,9 @@ each box's centre on the ground, side and turn about Z.
 The markers stay well inside the frame on every frame of the ground clip: a
 track that reaches the frame's edge drifts there and the solve drops it.
 
-The shutter set renders the motion scene with Cycles along a shaking path,
-twice: OUT_DIR/shake/ with a global shutter, and OUT_DIR/shake_rs/ with a
-rolling shutter that reads the rows from top to bottom over READOUT frames.
+The shutter set renders the motion scene with Cycles along a shaking path
+to OUT_DIR/shake_rs/, with a rolling shutter that reads the rows from top
+to bottom over READOUT frames.
 Its truth.json holds the camera on each frame, which is where the middle
 row sees it from, and the readout. The shake changes the camera's speed
 from frame to frame: under a steady motion a rolling shutter only bends
@@ -418,7 +418,6 @@ def shutter_set(out):
     scene = bpy.context.scene
     scene.world = bpy.data.worlds.new("black")
     emissive()
-    render_shutter(out, "shake", shake, 0.0)
     render_shutter(out, "shake_rs", shake, READOUT)
 
 

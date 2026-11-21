@@ -141,6 +141,15 @@ user's preferences or extensions.
    `tests/blender/truth_solve.py`: the camera solve is not repeatable (see
    Solving).
 
+   The rendered clips are cached in `~/.cache/blender-tools/fixtures/` under a
+   hash of `fixtures.py`, `panorama.py` and the Blender binary, so they render
+   again only when one of those changes. The suite runs in parallel, one test
+   file per worker. `ground` and `motion` track once per run in a folder every
+   worker shares, so a test copies their `.blend` with `copy()` under a name no
+   other test uses, and never saves over it. A decision is tested at its module
+   with numpy inputs; a test that starts Blender proves a flow's wiring, once
+   per flow.
+
 ## Plates
 
 `bin/ingest` writes a plate folder: frames named `STEM_######.png` or `.exr` and

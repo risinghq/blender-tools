@@ -1,9 +1,12 @@
+import fcntl
+import hashlib
 import json
 import math
 import os
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -80,26 +83,77 @@ def repository(tmp_path_factory):
     return repo
 
 
-def _render(out, kind):
-    code, tail = run_local(
-        blender_binary(), module="blender_tools.fixtures", args=[out, kind], show=lambda _: None
-    )
-    assert code == 0, "".join(tail)
-    return out
+FIXTURE_CACHE = (
+    Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "blender-tools" / "fixtures"
+)
+FIXTURE_SOURCES = ("blender_tools/fixtures.py", "blender_tools/panorama.py")
+
+
+@contextmanager
+def _locked(path):
+    """Hold an exclusive lock on path while the block runs, so one xdist
+    worker builds what the others then read."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def _rendered(kind):
+    """The folder of the clips blender_tools.fixtures renders for kind.
+
+    The render is a pure function of the fixture code and the Blender that
+    runs it, so the clips live in FIXTURE_CACHE under their hash and render
+    once per change to either, not once per test run. Tests only read them.
+    """
+    blender = Path(blender_binary()).resolve()
+    digest = hashlib.sha256(f"{blender} {blender.stat().st_mtime_ns}".encode())
+    for source in FIXTURE_SOURCES:
+        digest.update((ROOT / source).read_bytes())
+    folder = FIXTURE_CACHE / f"{kind}-{digest.hexdigest()[:16]}"
+    with _locked(FIXTURE_CACHE / f"{kind}.lock"):
+        if not folder.is_dir():
+            for stale in FIXTURE_CACHE.glob(f"{kind}-*"):
+                shutil.rmtree(stale)
+            partial = FIXTURE_CACHE / f"{kind}.partial"
+            code, tail = run_local(
+                str(blender),
+                module="blender_tools.fixtures",
+                args=[partial, kind],
+                show=lambda _: None,
+            )
+            assert code == 0, "".join(tail)
+            partial.rename(folder)
+    return folder
+
+
+def _shared(tmp_path_factory, name, build):
+    """build(folder)'s JSON result, run once per test run in a folder every
+    xdist worker sees. Tests add copies beside what it wrote, never change
+    it."""
+    base = tmp_path_factory.getbasetemp()
+    run = base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base
+    folder = run / name
+    result = folder / "built.json"
+    with _locked(run / f"{name}.lock"):
+        if not result.is_file():
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir()
+            result.write_text(json.dumps(build(folder)))
+    return folder, json.loads(result.read_text())
 
 
 @pytest.fixture(scope="session")
-def clips(tmp_path_factory):
-    """The synthetic clips, rendered once per test run."""
-    return _render(tmp_path_factory.mktemp("clips"), "solve")
+def clips():
+    """The synthetic clips."""
+    return _rendered("solve")
 
 
 @pytest.fixture(scope="session")
-def planar_clips(tmp_path_factory):
+def planar_clips():
     """The clips of a screen seen from a moving camera: planar keeps it in
-    view, planar_pan turns away from it and back. Rendered once per test
-    run."""
-    return _render(tmp_path_factory.mktemp("planar"), "planar")
+    view, planar_pan turns away from it and back."""
+    return _rendered("planar")
 
 
 @pytest.fixture(scope="session")
@@ -108,24 +162,23 @@ def planar_clip(planar_clips):
 
 
 @pytest.fixture(scope="session")
-def shutter_clips(tmp_path_factory):
-    """The shaking clips, one with a global and one with a rolling shutter,
-    rendered once per test run."""
-    return _render(tmp_path_factory.mktemp("shutter"), "shutter")
+def shutter_clips():
+    """The shaking clip read row by row by a rolling shutter."""
+    return _rendered("shutter")
 
 
 @pytest.fixture(scope="session")
-def lit_clips(tmp_path_factory):
+def lit_clips():
     """The ground clip's camera path rendered with Cycles under a known sun
-    and a known point light, once per test run."""
-    return _render(tmp_path_factory.mktemp("lit"), "lit")
+    and a known point light."""
+    return _rendered("lit")
 
 
 @pytest.fixture(scope="session")
-def room_clip(tmp_path_factory):
+def room_clip():
     """The ground clip's camera path rendered with Cycles under a known
-    room's soft light, once per test run."""
-    return _render(tmp_path_factory.mktemp("room"), "room") / "room"
+    room's soft light."""
+    return _rendered("room") / "room"
 
 
 REFUSED = 2
@@ -189,14 +242,17 @@ def steps(blend, *calls):
 @pytest.fixture(scope="session")
 def ground(clips, tmp_path_factory):
     """The solved ground clip and what the truth says about its tracks."""
-    out = tmp_path_factory.mktemp("ground")
-    track(clips / "ground" / "f_0001.png", out)
     truth = clips / "ground" / "truth.json"
-    blend = out / "f_0001.blend"
-    facts = measure(blend, truth)
+
+    def build(out):
+        track(clips / "ground" / "f_0001.png", out)
+        facts = measure(out / "f_0001.blend", truth)
+        facts["distance"] = json.loads(truth.read_text())["marker_distance"]
+        return facts
+
+    out, facts = _shared(tmp_path_factory, "ground", build)
     assert all(m["gap_px"] < 4 for m in facts["markers"]), facts["markers"]
-    facts["distance"] = json.loads(truth.read_text())["marker_distance"]
-    return blend, truth, facts
+    return out / "f_0001.blend", truth, facts
 
 
 def copy(blend, name):
@@ -218,5 +274,7 @@ def oriented(ground, name):
 @pytest.fixture(scope="session")
 def motion(clips, tmp_path_factory):
     """The motion clip's report and the folder bin/track wrote it to."""
-    out = tmp_path_factory.mktemp("motion")
-    return track(clips / "motion" / "f_0001.png", out), out
+    out, report = _shared(
+        tmp_path_factory, "motion", lambda out: track(clips / "motion" / "f_0001.png", out)
+    )
+    return report, out

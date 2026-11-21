@@ -20,9 +20,9 @@ description = "Fix lint findings and format Python and Markdown"
 run = ["uv run ruff check --fix .", "uv run ruff format .", "oxfmt '**/*.md'"]
 
 [tasks.test]
-description = "Run the tests, which render their own clips in Blender"
+description = "Run the tests in parallel, one file per worker"
 depends = ["blender"]
-run = "uv run pytest"
+run = "uv run pytest -n auto --dist loadfile"
 
 [tasks.build]
 description = "Build every extension and the extension repository into dist/"

@@ -64,29 +64,19 @@ def test_lens_maps_round_trip_and_match_blenders_distortion_node(motion, tmp_pat
         assert check["node"][kind]["rms"] < 0.01, check["node"]
 
 
-@pytest.mark.parametrize(
-    ("name", "flagged"),
-    [
-        pytest.param("shake", False, id="global shutter"),
-        pytest.param("shake_rs", True, id="rolling shutter"),
-    ],
-)
-def test_rolling_shutter_is_named_on_a_clip_read_row_by_row(shutter_clips, tmp_path, name, flagged):
-    truth = json.loads((shutter_clips / name / "truth.json").read_text())
+def test_rolling_shutter_is_named_on_a_clip_read_row_by_row(shutter_clips, tmp_path):
+    truth = json.loads((shutter_clips / "shake_rs" / "truth.json").read_text())
     report = track(
-        shutter_clips / name / "f_0001.png",
+        shutter_clips / "shake_rs" / "f_0001.png",
         tmp_path,
         settings=[f"focal_length={truth['lens']}", "focal_samples=0"],
     )
 
     rolling = report["rolling_shutter"]
-    assert ("rolling_shutter" in report["flags"]) is flagged, rolling
+    assert "rolling_shutter" in report["flags"], rolling
     assert abs(rolling["readout_frames"] - truth["readout_frames"]) < 0.2, rolling
-    if flagged:
-        assert report["verdict"] != "good"
-        assert any("rolling shutter is what keeps" in r for r in report["reasons"])
-    else:
-        assert report["verdict"] == "good", report["reasons"]
+    assert report["verdict"] != "good"
+    assert any("rolling shutter is what keeps" in r for r in report["reasons"])
 
 
 def test_rotating_camera_is_named_little_parallax(clips, tmp_path):

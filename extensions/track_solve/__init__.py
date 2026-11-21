@@ -1,7 +1,10 @@
 import json
 import textwrap
+from pathlib import Path
 
 import bpy
+
+from blender_tools import plate as plates
 
 from .tracksolve import track_clip
 from .tracksolve.drop import drop_cubes, drop_refusal
@@ -90,6 +93,37 @@ class TRACKSOLVE_OT_track(bpy.types.Operator):
             f"{report['verdict']}: {report['frames']['solved']} of "
             f"{report['frames']['total']} frames, {report['error_px']['average']} px",
         )
+        return {"FINISHED"}
+
+
+class TRACKSOLVE_OT_open_plate(bpy.types.Operator):
+    """Open a plate bin/ingest wrote: its plate.json, or the folder that holds it"""
+
+    bl_idname = "tracksolve.open_plate"
+    bl_label = "Open Plate"
+    bl_options = {"REGISTER"}
+
+    filepath: bpy.props.StringProperty(subtype="FILE_PATH")
+    filter_glob: bpy.props.StringProperty(default="*.json", options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return context.space_data is not None and context.space_data.type == "CLIP_EDITOR"
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        path = Path(bpy.path.abspath(self.filepath))
+        if not plates.is_plate(path):
+            self.report({"ERROR"}, f"{path} is not a plate folder or its plate.json")
+            return {"CANCELLED"}
+        frame = plates.first_frame(path)
+        clip = bpy.data.movieclips.load(str(frame), check_existing=True)
+        context.space_data.clip = clip
+        plate = plates.read(frame)
+        self.report({"INFO"}, f"{plate['plate']['frames']} frames at {plate['plate']['fps']} fps")
         return {"FINISHED"}
 
 
@@ -272,7 +306,9 @@ class TRACKSOLVE_PT_track(_Section, bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator(TRACKSOLVE_OT_track.bl_idname, icon="CAMERA_DATA")
+        row = layout.row(align=True)
+        row.operator(TRACKSOLVE_OT_open_plate.bl_idname, icon="FILE_FOLDER")
+        row.operator(TRACKSOLVE_OT_track.bl_idname, icon="CAMERA_DATA")
         report = stored_report(context.scene)
         if report is None:
             return
@@ -299,6 +335,20 @@ class TRACKSOLVE_PT_track(_Section, bpy.types.Panel):
         _row(col, "Keyframes", f"{report['keyframes'][0]} and {report['keyframes'][1]}")
         _row(col, "Solver", report["solver"])
         _row(col, "Parallax", _number(report["parallax_px"], "px", 2))
+        plate = report.get("plate")
+        if plate is None:
+            return
+        col = layout.column(align=True)
+        lens = plate["lens"]
+        device = " ".join(x for x in (plate["device"]["make"], plate["device"]["model"]) if x) or (
+            plate["device"]["software"] or "not named"
+        )
+        _row(col, "Plate rate", f"{report['clip']['fps']:g} fps")
+        _row(col, "Device", device)
+        _row(col, "Metadata focal", _number(lens["start_focal_mm"], "mm", 2))
+        _row(col, "Start focal from", focal.get("source", "default"))
+        if plate["warnings"]:
+            _result(layout, context, plate["warnings"])
 
 
 class TRACKSOLVE_PT_surface(_Section, bpy.types.Panel):
@@ -354,6 +404,7 @@ class TRACKSOLVE_PT_drop(_Section, bpy.types.Panel):
 
 classes = (
     TRACKSOLVE_settings,
+    TRACKSOLVE_OT_open_plate,
     TRACKSOLVE_OT_track,
     TRACKSOLVE_OT_find_surface,
     TRACKSOLVE_OT_set_surface,

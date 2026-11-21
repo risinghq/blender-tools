@@ -25,15 +25,17 @@ def load_clip(path):
     return clip
 
 
-def match_scene(scene, clip):
-    """Set the frame range, frame rate and resolution of scene from clip."""
+def match_scene(scene, clip, rate=None):
+    """Set the frame range, frame rate and resolution of scene from clip,
+    and the frame rate from rate, a plate's, when given."""
     first = clip.frame_start
     last = clip.frame_start + clip.frame_duration - 1
     scene.frame_start, scene.frame_end = first, last
+    rate = rate or clip.fps
     # An image sequence has no frame rate and reads as 0: keep the scene's.
-    if clip.fps > 0:
-        scene.render.fps = round(clip.fps)
-        scene.render.fps_base = round(clip.fps) / clip.fps
+    if rate > 0:
+        scene.render.fps = round(rate)
+        scene.render.fps_base = float(round(rate) / rate)
     scene.render.resolution_x, scene.render.resolution_y = clip.size
     scene.render.resolution_percentage = 100
     scene.active_clip = clip

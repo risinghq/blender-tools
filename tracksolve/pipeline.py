@@ -2,8 +2,11 @@
 
 import json
 import time
+from pathlib import Path
 
 import bpy
+
+from blender_tools import plate as plates
 
 from .editor import ClipEditor, save_blend
 from .options import resolve
@@ -11,13 +14,29 @@ from .scene import configure_tracking, load_clip, match_scene, solved_camera
 from .solving import keyframe_candidates, parallax_survey, solve_rounds
 from .surface import clear_setup
 from .tracks import detect_and_track, drop_short, live_counts
-from .verdict import assess, little_parallax
+from .verdict import assess, focal_check, little_parallax
 
 REPORT_KEY = "tracksolve_report"
+START_SPREAD = (1.0, 2 / 3, 3 / 2)
 
 
 def _quiet(_message):
     pass
+
+
+def _plate_summary(plate, clip_path):
+    """What the report keeps of the plate the clip is, or None."""
+    if plate is None:
+        return None
+    return {
+        "report": str(Path(clip_path).with_name(plates.REPORT)),
+        "source": plate["source"]["path"],
+        "rate": plate["plate"]["rate"],
+        "variable_source_rate": plate["source"]["frame_rate"]["variable"],
+        "device": plate["device"],
+        "lens": {k: v for k, v in plate["lens"].items() if k != "tags"},
+        "warnings": plate["warnings"],
+    }
 
 
 def track_clip(path, options=None, save=None, log=None):
@@ -27,14 +46,33 @@ def track_clip(path, options=None, save=None, log=None):
     clip and a scene camera that follows it, stores the report as JSON in
     the scene's "tracksolve_report" property, and saves the .blend to save
     when it is given.
+
+    The best solve is kept as a copy of the clip made when it was reached,
+    which then takes the clip's place and name everywhere Blender uses it.
+    A Python reference to the clip from before the call is then stale: read
+    the clip again from the editor or bpy.data.movieclips.
+
+    When the clip is a plate bin/ingest wrote, the scene takes the plate's
+    frame rate and the clip its colour space, the solve starts from the
+    focal its metadata gives unless options set focal_length, and the
+    verdict says whether the solved focal agrees with it.
     """
     log = log or _quiet
     started = time.monotonic()
-    clip = load_clip(bpy.path.abspath(str(path)))
+    clip_path = bpy.path.abspath(str(path))
+    plate = plates.read(clip_path)
+    clip = load_clip(clip_path)
     width, height = clip.size
     o = resolve(options, height)
+    metadata_focal = plates.start_focal(plate, o["sensor_width"]) if plate else None
+    focal_source = "option" if "focal_length" in (options or {}) else "default"
+    if metadata_focal is not None and focal_source == "default":
+        o["focal_length"] = metadata_focal
+        focal_source = "plate"
     scene = bpy.context.scene
-    first, last = match_scene(scene, clip)
+    if plate:
+        clip.colorspace_settings.name = plate["plate"]["colour_space"]
+    first, last = match_scene(scene, clip, plates.rate(plate) if plate else None)
     clear_setup(scene)
     total = last - first + 1
     editor = ClipEditor(clip)
@@ -54,7 +92,11 @@ def track_clip(path, options=None, save=None, log=None):
         tripod = o["solver"] == "tripod"
     log(f"parallax {parallax_px:.2f} px, {'tripod' if tripod else 'free'} solve")
     candidates = [] if tripod else keyframe_candidates(survey)
-    history, final = solve_rounds(editor, o, total, candidates, tripod, log)
+    start = o["focal_length"]
+    focals = [start] if focal_source != "default" else [round(start * k, 2) for k in START_SPREAD]
+    history, final, seeds = solve_rounds(editor, o, total, candidates, tripod, focals, log)
+    clip = editor.clip
+    tracks = clip.tracking.tracks
     obj = clip.tracking.objects.active
 
     solved = {c.frame for c in obj.reconstruction.cameras}
@@ -62,6 +104,7 @@ def track_clip(path, options=None, save=None, log=None):
     per_frame = live_counts([t for t in tracks if t.has_bundle], first, last)
     min_live = min(per_frame)
     min_frame = first + per_frame.index(min_live)
+    check = focal_check(metadata_focal, final["focal"]) if final["valid"] else None
     judged = assess(
         {
             "valid": final["valid"],
@@ -74,6 +117,7 @@ def track_clip(path, options=None, save=None, log=None):
             "height": height,
             "tripod": tripod,
             "implausible_depth": final["implausible_depth"],
+            "focal_check": check,
         }
     )
     solved_camera(scene, clip)
@@ -103,7 +147,10 @@ def track_clip(path, options=None, save=None, log=None):
             "start": o["focal_length"],
             "solved": final["focal"],
             "refined": final["refined"] and o["refine_focal"],
+            "source": focal_source,
         },
+        "focal_check": check,
+        "plate": _plate_summary(plate, clip_path),
         "k1": final["k1"],
         "keyframes": final["keyframes"],
         "solver": "tripod" if tripod else "free",
@@ -113,6 +160,7 @@ def track_clip(path, options=None, save=None, log=None):
         "detection": batches,
         "rounds": history,
         "best_round": final["round"],
+        "seeds": seeds,
         "options": o,
         "seconds": round(time.monotonic() - started, 1),
     }

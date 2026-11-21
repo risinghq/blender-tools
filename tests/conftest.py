@@ -35,11 +35,13 @@ def printed(output, prefix):
     return json.loads(line[len(prefix) :])
 
 
-def track(clip, out, name=None):
-    """Run bin/track on clip and return its report, which bin/track names
-    after the clip, or name for a plate."""
+def track(clip, out, name=None, settings=()):
+    """Run bin/track on clip with the options settings, KEY=VALUE each, and
+    return its report, which bin/track names after the clip, or name for a
+    plate."""
+    options = [arg for setting in settings for arg in ("--set", setting)]
     proc = subprocess.run(
-        [sys.executable, str(ROOT / "bin" / "track"), str(clip), "--out", str(out)],
+        [sys.executable, str(ROOT / "bin" / "track"), str(clip), "--out", str(out), *options],
         capture_output=True,
         text=True,
         timeout=BLENDER_TIMEOUT,
@@ -49,12 +51,22 @@ def track(clip, out, name=None):
     return json.loads((out / f"{name or clip.stem}.json").read_text())
 
 
-@pytest.fixture(scope="session")
-def clips(tmp_path_factory):
-    """The synthetic clips, rendered once per test run."""
-    out = tmp_path_factory.mktemp("clips")
+def _render(out, kind):
     code, tail = run_local(
-        blender_binary(), module="blender_tools.fixtures", args=[out], show=lambda _: None
+        blender_binary(), module="blender_tools.fixtures", args=[out, kind], show=lambda _: None
     )
     assert code == 0, "".join(tail)
     return out
+
+
+@pytest.fixture(scope="session")
+def clips(tmp_path_factory):
+    """The synthetic clips, rendered once per test run."""
+    return _render(tmp_path_factory.mktemp("clips"), "solve")
+
+
+@pytest.fixture(scope="session")
+def shutter_clips(tmp_path_factory):
+    """The shaking clips, one with a global and one with a rolling shutter,
+    rendered once per test run."""
+    return _render(tmp_path_factory.mktemp("shutter"), "shutter")

@@ -1,9 +1,11 @@
 """Render the synthetic clips the tests of every addon use.
 
 Run as a module: runner.run_local(blender, module="blender_tools.fixtures",
-args=[OUT_DIR]), or bin/blender on this file with -- OUT_DIR.
+args=[OUT_DIR, SET]), or bin/blender on this file with -- OUT_DIR SET. SET
+is "solve", the default, or "shutter".
 
-Writes OUT_DIR/motion/, OUT_DIR/rotate/ and OUT_DIR/ground/, each holding
+The solve set writes OUT_DIR/motion/, OUT_DIR/rotate/ and OUT_DIR/ground/,
+each holding
 f_0001.png onward and truth.json with the camera's world matrix on every
 frame. The motion camera travels sideways past boxes at several depths; the
 rotate camera stays in place and only turns. The ground camera looks down
@@ -11,6 +13,14 @@ at a ground plane at Z = 0 with boxes on it and rises as it moves; its
 truth.json also holds the two markers on the ground and their distance.
 The markers stay well inside the frame on every frame of the ground clip: a
 track that reaches the frame's edge drifts there and the solve drops it.
+
+The shutter set renders the motion scene with Cycles along a shaking path,
+twice: OUT_DIR/shake/ with a global shutter, and OUT_DIR/shake_rs/ with a
+rolling shutter that reads the rows from top to bottom over READOUT frames.
+Its truth.json holds the camera on each frame, which is where the middle
+row sees it from, and the readout. The shake changes the camera's speed
+from frame to frame: under a steady motion a rolling shutter only bends
+the scene, which a solve takes for its shape.
 """
 
 import json
@@ -37,6 +47,9 @@ GROUND_BOXES = [
 MARKERS = [(-0.1, 2.0), (0.2, 3.2)]
 MARKER_PAD = 0.6
 CHECKER_PART = 0.4
+READOUT = 0.8
+SHUTTER_SAMPLES = 16
+SHUTTER_KEYS = 4
 
 
 def texture():
@@ -198,8 +211,65 @@ def turn(t):
     return Vector((0.0, -1.0, 1.6)), rotation
 
 
-def main():
-    out = sys.argv[sys.argv.index("--") + 1]
+def shake(t):
+    position = Vector((-2.0 + 4.0 * t, -1.0 + 0.6 * math.sin(math.pi * t), 1.6))
+    rotation = (
+        84 + 2.5 * math.sin(5 * math.pi * t) + 0.6 * math.sin(12 * math.pi * t),
+        0.8 * math.sin(3.4 * math.pi * t),
+        6 - 12 * t + 4 * math.sin(4 * math.pi * t + 0.5) + 0.8 * math.sin(14 * math.pi * t + 1),
+    )
+    return position, rotation
+
+
+def emissive():
+    """Light each textured material by its own texture alone, the flat look
+    Workbench gives, so Cycles needs no lights."""
+    for mat in bpy.data.materials:
+        nodes = mat.node_tree.nodes
+        tex = next((n for n in nodes if n.type == "TEX_IMAGE"), None)
+        if tex is None:
+            continue
+        emission = nodes.new("ShaderNodeEmission")
+        mat.node_tree.links.new(tex.outputs["Color"], emission.inputs["Color"])
+        mat.node_tree.links.new(emission.outputs[0], nodes["Material Output"].inputs["Surface"])
+
+
+def render_shutter(out, name, pose, readout):
+    """Render with Cycles, the camera keyed every quarter frame along pose,
+    and a rolling shutter of readout frames from the top row down, or a
+    global shutter when readout is 0."""
+    scene = bpy.context.scene
+    cam = scene.camera
+    cam.animation_data_clear()
+    for step in range(SHUTTER_KEYS * (FRAMES - 1) + 1):
+        frame = 1 + step / SHUTTER_KEYS
+        cam.location, rotation = pose((frame - 1) / (FRAMES - 1))
+        cam.rotation_euler = Euler([math.radians(a) for a in rotation])
+        cam.keyframe_insert("location", frame=frame)
+        cam.keyframe_insert("rotation_euler", frame=frame)
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = SHUTTER_SAMPLES
+    scene.cycles.use_denoising = False
+    scene.render.use_motion_blur = readout > 0
+    if readout > 0:
+        scene.render.motion_blur_shutter = readout
+    scene.render.motion_blur_position = "CENTER"
+    scene.cycles.rolling_shutter_type = "TOP" if readout > 0 else "NONE"
+    scene.cycles.rolling_shutter_duration = 0.0
+    cam.cycles.motion_steps = 3
+    folder = Path(out) / name
+    folder.mkdir(parents=True, exist_ok=True)
+    truth = {"lens": LENS, "sensor": SENSOR, "readout_frames": readout, "frames": {}}
+    for frame in range(1, FRAMES + 1):
+        scene.frame_set(frame)
+        truth["frames"][str(frame)] = [list(row) for row in cam.matrix_world]
+        scene.render.filepath = str(folder / f"f_{frame:04d}.png")
+        bpy.ops.render.render(write_still=True)
+    (folder / "truth.json").write_text(json.dumps(truth))
+
+
+def solve_set(out):
     build_scene()
     render(out, "motion", travel)
     render(out, "rotate", turn)
@@ -211,6 +281,23 @@ def main():
         markers=[list(m) for m in MARKERS],
         marker_distance=math.dist(*MARKERS),
     )
+
+
+def shutter_set(out):
+    build_scene()
+    scene = bpy.context.scene
+    scene.world = bpy.data.worlds.new("black")
+    emissive()
+    render_shutter(out, "shake", shake, 0.0)
+    render_shutter(out, "shake_rs", shake, READOUT)
+
+
+SETS = {"solve": solve_set, "shutter": shutter_set}
+
+
+def main():
+    args = sys.argv[sys.argv.index("--") + 1 :]
+    SETS[args[1] if len(args) > 1 else "solve"](args[0])
 
 
 if __name__ == "__main__":

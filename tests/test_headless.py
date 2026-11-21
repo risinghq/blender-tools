@@ -1,22 +1,37 @@
+import json
+import os
 import shutil
 import subprocess
 import sys
 
 import pytest
-from conftest import ROOT, printed, run_blender, track
+from conftest import BLENDER_TIMEOUT, ROOT, blender_binary, printed, run_blender, track
+
+LENS_NODE = ROOT / "tests/blender/lens_node.py"
 
 
-def test_moving_camera_matches_its_true_path(clips, tmp_path):
-    report = track(clips / "motion" / "f_0001.png", tmp_path)
+@pytest.fixture(scope="module")
+def motion(clips, tmp_path_factory):
+    """The motion clip's report and the folder bin/track wrote it to."""
+    out = tmp_path_factory.mktemp("motion")
+    return track(clips / "motion" / "f_0001.png", out), out
+
+
+def test_moving_camera_matches_its_true_path(clips, motion):
+    report, out = motion
 
     assert report["frames"]["solved"] == report["frames"]["total"] == 60
     assert report["error_px"]["average"] < 1.0
     assert report["verdict"] == "good", report["reasons"]
-    assert (tmp_path / "f_0001.png").stat().st_size > 0
+    assert (out / "f_0001.png").stat().st_size > 0
+    low, high = report["focal_curve"]["range_mm"]
+    assert low < 32 < high and high - low < 8, report["focal_curve"]
+    assert report["focal_curve"]["open"] == [False, False]
+    assert report["rolling_shutter"]["readout_frames"] < 0.1
 
     path = printed(
         run_blender(
-            tmp_path / "f_0001.blend",
+            out / "f_0001.blend",
             "-P",
             ROOT / "tests/blender/compare_paths.py",
             "--",
@@ -27,6 +42,58 @@ def test_moving_camera_matches_its_true_path(clips, tmp_path):
     assert path["frames"] == 60
     assert path["max_rotation_deg"] < 2.0
     assert path["clip_size"] == [640, 360]
+
+
+def test_lens_maps_round_trip_and_match_blenders_distortion_node(motion, tmp_path):
+    blend = tmp_path / "lens.blend"
+    run_blender(motion[1] / "f_0001.blend", "-P", LENS_NODE, "--", "set", blend, -0.15, 0.03, 0.01)
+    lens = subprocess.run(
+        [sys.executable, str(ROOT / "bin/lens"), str(blend), "--out", str(tmp_path / "maps")],
+        capture_output=True,
+        text=True,
+        timeout=BLENDER_TIMEOUT,
+        env={**os.environ, "BLENDER": blender_binary()},
+    )
+    assert lens.returncode == 0, lens.stdout + lens.stderr
+    report_path = tmp_path / "maps" / "lens-lens.json"
+    report = json.loads(report_path.read_text())
+
+    assert report["lens"]["coefficients"] == pytest.approx({"k1": -0.15, "k2": 0.03, "k3": 0.01})
+    assert report["plate"]["frames"] == 60
+    width, height = report["overscan"]["size"]
+    assert width > 640 and height > 360
+    check = printed(
+        run_blender(blend, "-P", LENS_NODE, "--", "compare", report_path, tmp_path), "LENS "
+    )
+    assert check["sizes"] == {"undistort": [height, width], "redistort": [360, 640]}
+    assert check["round_trip"]["rms"] < 0.1
+    for kind in ("Undistort", "Distort"):
+        assert check["node"][kind]["rms"] < 0.01, check["node"]
+
+
+@pytest.mark.parametrize(
+    ("name", "flagged"),
+    [
+        pytest.param("shake", False, id="global shutter"),
+        pytest.param("shake_rs", True, id="rolling shutter"),
+    ],
+)
+def test_rolling_shutter_is_named_on_a_clip_read_row_by_row(shutter_clips, tmp_path, name, flagged):
+    truth = json.loads((shutter_clips / name / "truth.json").read_text())
+    report = track(
+        shutter_clips / name / "f_0001.png",
+        tmp_path,
+        settings=[f"focal_length={truth['lens']}", "focal_samples=0"],
+    )
+
+    rolling = report["rolling_shutter"]
+    assert ("rolling_shutter" in report["flags"]) is flagged, rolling
+    assert abs(rolling["readout_frames"] - truth["readout_frames"]) < 0.2, rolling
+    if flagged:
+        assert report["verdict"] != "good"
+        assert any("rolling shutter is what keeps" in r for r in report["reasons"])
+    else:
+        assert report["verdict"] == "good", report["reasons"]
 
 
 def test_rotating_camera_is_named_little_parallax(clips, tmp_path):

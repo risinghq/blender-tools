@@ -1,30 +1,34 @@
+import json
 import os
 import subprocess
-import tomllib
+import sys
 
 from conftest import ROOT, blender_binary, printed, run_blender
 
 
-def test_built_extension_installs_and_tracks_the_open_clip(clips, tmp_path):
-    blender = blender_binary()
+def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(clips, tmp_path):
+    env = {**os.environ, "BLENDER": blender_binary()}
+    repo, user = tmp_path / "repository", tmp_path / "user"
     subprocess.run(
-        ["sh", str(ROOT / "tools/build-extension.sh")],
+        [sys.executable, str(ROOT / "tools/build.py"), "--out", str(repo)],
         check=True,
         capture_output=True,
-        env={**os.environ, "BLENDER": blender},
+        env=env,
     )
-    manifest = ROOT / "extensions/track_solve/blender_manifest.toml"
-    version = tomllib.loads(manifest.read_text())["version"]
-    user = tmp_path / "user"
-    user.mkdir()
+    version = json.loads((repo / "index.json").read_text())["data"][0]["version"]
+    install = [sys.executable, str(ROOT / "bin/install"), "--repo", str(repo), "--user", str(user)]
+    first = subprocess.run(install, capture_output=True, text=True, env=env)
+    again = subprocess.run(install, capture_output=True, text=True, env=env)
+    assert first.returncode == again.returncode == 0, first.stderr + again.stderr
+    assert f"installed blender_tools.track_solve {version}" in first.stdout
+    assert f"blender_tools.track_solve {version} is up to date" in again.stdout
+
     output = run_blender(
-        "--factory-startup",
         "-P",
         ROOT / "tests/blender/run_extension.py",
         "--",
-        ROOT / f"dist/track_solve-{version}.zip",
         clips / "motion" / "f_0001.png",
-        env={**os.environ, "BLENDER_USER_RESOURCES": str(user)},
+        env={**env, "BLENDER_USER_RESOURCES": str(user)},
     )
 
     results = printed(output, "EXTRESULT ")

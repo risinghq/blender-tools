@@ -1,9 +1,10 @@
-"""Install the extension zip, open a clip in the clip editor, press its buttons.
+"""Open a clip in the clip editor, press the installed extension's buttons.
 
-blender -b --factory-startup -P run_extension.py -- ZIP CLIP
+blender -b -P run_extension.py -- CLIP
 
-Run it with BLENDER_USER_RESOURCES set to an empty folder so the install
-does not touch the user's own Blender. Presses Track and Solve, then Find
+Run it with BLENDER_USER_RESOURCES set to the user folder bin/install put
+the extension in, so the extension loads from the repository install.
+Presses Track and Solve, then Find
 Surface, Set Surface, Set Scale on two of the surface's tracks, and Drop
 Cubes. Prints "EXTRESULT " and the results of the operators, "EXTREPORT "
 and the tracking report stored on the scene, and "EXTSTEPS " and JSON of
@@ -15,11 +16,8 @@ import sys
 
 import bpy
 
-zip_path, clip_path = sys.argv[sys.argv.index("--") + 1 :][:2]
-bpy.ops.extensions.package_install_files(
-    filepath=zip_path, repo="user_default", enable_on_install=True
-)
-addon = "bl_ext.user_default.track_solve"
+clip_path = sys.argv[sys.argv.index("--") + 1]
+addon = "bl_ext.blender_tools.track_solve"
 assert addon in bpy.context.preferences.addons, "the extension is not enabled"
 
 clip = bpy.data.movieclips.load(clip_path)
@@ -38,6 +36,7 @@ def select(names):
 
 with bpy.context.temp_override(window=window, screen=window.screen, area=area, region=region):
     results = {"track": sorted(bpy.ops.tracksolve.track())}
+    clip = area.spaces.active.clip
     results["find_surface"] = sorted(bpy.ops.tracksolve.find_surface())
     found = [t.name for t in clip.tracking.tracks if t.select]
     select(found[:2])

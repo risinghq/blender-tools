@@ -13,7 +13,7 @@ from blender_tools.lens_maps import write_lens
 from . import insert as inserts
 from . import light as lights
 from . import planar as planars
-from .densify import densify
+from .densify import densify, densify_wall
 from .drop import drop_objects
 from .editor import save_blend
 from .layout import add_holdout, set_proxies
@@ -128,15 +128,21 @@ def proxy(job):
     if job.get("floor"):
         frame, edge, below = job["floor"]
         clicks = (frame, *_bottom_left(clip, [edge, below]))
+    outlined = [
+        densify_wall(scene, clip, frame, _bottom_left(clip, corners))
+        for frame, *corners in job.get("wall", [])
+    ]
     report = set_proxies(
         scene,
         clip,
         job["planes"],
         job["margin"],
-        job["tracks"],
+        [*job["tracks"], *(o["tracks"] for o in outlined)],
         floor_depth=job.get("floor_depth"),
         floor_clicks=clicks,
     )
+    if outlined:
+        report = {**report, "outlined": outlined}
     for line in proxy_lines(report):
         say(line)
     save_blend(bpy.data.filepath)

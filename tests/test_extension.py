@@ -36,6 +36,7 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     assert results.pop("clicked_frame") == 1
     assert results.pop("rectangle") == [["1"], [1.0, 0.5]]
     depth = results.pop("room_floor_depth")
+    outlined = results.pop("outlined_selected")
     assert results.pop("light_after_clear") is None
     assert "Click a shadow pair first" in results.pop("bake_in_shadows_mode")
     assert results.pop("light_after_bake") is None
@@ -47,7 +48,9 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     steps = printed(output, "EXTSTEPS ")
     assert steps["surface"]["units"] == steps["drop"]["units"] == "metres"
     assert steps["drop"]["count"] == len(steps["drop"]["cubes"]) == 3
-    assert [p["facing"] for p in steps["proxies"]["planes"]] == ["wall"]
+    kept, wall = steps["proxies"]["planes"]
+    assert kept["facing"] == wall["facing"] == "wall", steps["proxies"]["planes"]
+    assert sorted(wall["tracks"]) == outlined and len(outlined) >= 6, (wall, outlined)
     room = steps["proxies"]["room_floor"]
     assert room["from"] == "clicks" and room["depth"] > 0, room
     assert depth == pytest.approx(room["depth"], rel=1e-5), (depth, room)

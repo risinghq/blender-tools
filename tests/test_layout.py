@@ -125,6 +125,36 @@ def test_a_wall_proxy_stops_cubes_that_slide_into_it(motion):
         assert gap >= -0.02 * CUBE, (name, gap)
 
 
+def test_a_wall_outlined_on_a_frame_fits_the_wall_from_the_points_inside(clips, motion):
+    _, folder = motion
+    blend = copy(folder / "f_0001.blend", "outlined")
+    truth = json.loads((clips / "motion" / "truth.json").read_text())
+    found = done("surface", blend, "--find")
+    ranked = done("proxy", blend, "--planes", wall_plane(found))["planes"][0]
+    # A patch of the back wall at Y = 34, above the boxes in front of it.
+    patch = [[-2.0, 34.0, 5.5], [4.0, 34.0, 5.5], [4.0, 34.0, 8.0], [-2.0, 34.0, 8.0]]
+    corners = [",".join(f"{v:.3f}" for v in p) for p in true_pixels(truth, 1, patch)]
+
+    report = done("proxy", blend, "--wall", 1, *corners, "--margin", 4)
+    outlined, row = report["outlined"][0], report["planes"][0]
+    assert outlined["added"] > 0 and len(outlined["tracks"]) >= 6, outlined
+    assert row["facing"] == "wall" and row["points"] == len(outlined["tracks"]), row
+    cos = abs(np.dot(row["normal"], ranked["normal"]))
+    assert cos >= np.cos(np.radians(2)), (row["normal"], ranked["normal"])
+
+    target = copy(blend, "outline-refused")
+    before = target.read_bytes()
+    tiny = true_pixels(truth, 1, [[0.0, 34.0, 6.0], [0.1, 34.0, 6.0], [0.1, 34.0, 6.1]])
+    for wall, said in [
+        (corners[:2], "outline the wall with 3 or more corners (2 given)"),
+        ([",".join(f"{v:.3f}" for v in p) for p in tiny], "the outline holds"),
+    ]:
+        proc = shell("proxy", target, "--wall", 1, *wall)
+        assert proc.returncode == REFUSED, proc.stdout + proc.stderr
+        assert f"refused: {said}" in proc.stdout, proc.stdout
+        assert target.read_bytes() == before
+
+
 def test_a_clicked_room_floor_is_as_deep_as_the_clicks_and_catches_a_cube_off_the_edge(ground):
     _, truth_path, _ = ground
     blend, _ = oriented(ground, "room-floor")

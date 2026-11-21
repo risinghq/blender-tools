@@ -221,6 +221,15 @@ def _proxy(parser):
         help="3 or more solved tracks on a wall Find did not rank; repeat for more walls",
     )
     parser.add_argument(
+        "--wall",
+        nargs="+",
+        action="append",
+        default=[],
+        metavar=("F", "X,Y"),
+        help="a frame and 3 or more corners of a wall on it, in pixels from the frame's "
+        "top left: features found inside are placed and fitted as a wall; repeat for more",
+    )
+    parser.add_argument(
         "--margin",
         type=float,
         default=PROXY_MARGIN,
@@ -243,10 +252,10 @@ def _proxy(parser):
 
 
 def _proxy_error(args):
-    if args["floor"] is None:
-        return None
     try:
-        args["floor"] = _frame_points(args["floor"])
+        if args["floor"] is not None:
+            args["floor"] = _frame_points(args["floor"])
+        args["wall"] = [_frame_points(wall) for wall in args["wall"]]
     except argparse.ArgumentTypeError as e:
         return str(e)
     return None

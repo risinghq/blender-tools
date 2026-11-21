@@ -9,7 +9,7 @@ from gpu_extras.batch import batch_for_shader
 from blender_tools import plate as plates
 
 from .tracksolve import track_clip
-from .tracksolve.densify import densify, densify_refusal
+from .tracksolve.densify import densify, densify_refusal, densify_wall
 from .tracksolve.drop import drop_objects, drop_refusal
 from .tracksolve.insert import compositor, insert_refusal, load_insert
 from .tracksolve.layout import (
@@ -737,6 +737,7 @@ class TRACKSOLVE_OT_click_room_floor(bpy.types.Operator):
     _over_footage = TRACKSOLVE_OT_add_holdout._over_footage
     _click = TRACKSOLVE_OT_add_holdout._click
     _end = TRACKSOLVE_OT_add_holdout._end
+    clicks = 2
 
     @classmethod
     def poll(cls, context):
@@ -782,7 +783,7 @@ class TRACKSOLVE_OT_click_room_floor(bpy.types.Operator):
         self.frame = frame
         self.points.add().co = pixel
         self.drawn.append(view)
-        if len(self.points) < 2:
+        if len(self.points) < self.clicks:
             self._prompt()
             return {"RUNNING_MODAL"}
         return self._end(context, self.execute(context))
@@ -802,6 +803,60 @@ class TRACKSOLVE_OT_click_room_floor(bpy.types.Operator):
             )
             context.scene.tracksolve.layout_floor_depth = report["room_floor"]["depth"]
             return proxy_lines(report)
+
+        return _run(self, context, step)
+
+
+class TRACKSOLVE_OT_outline_wall(bpy.types.Operator):
+    """Click the 4 corners of a wall the planes miss: points are found inside, fitted as a
+    wall, selected, and the proxies set with them"""
+
+    bl_idname = "tracksolve.outline_wall"
+    bl_label = "Outline Wall"
+    bl_options = {"REGISTER", "UNDO"}
+
+    frame: bpy.props.IntProperty(
+        name="Frame", description="The clip frame the corners are on", options={"SKIP_SAVE"}
+    )
+    points: bpy.props.CollectionProperty(
+        type=TRACKSOLVE_point,
+        name="Corners",
+        description="The wall's corners, in pixels from the bottom left",
+        options={"SKIP_SAVE"},
+    )
+
+    _over_footage = TRACKSOLVE_OT_add_holdout._over_footage
+    _click = TRACKSOLVE_OT_add_holdout._click
+    _end = TRACKSOLVE_OT_add_holdout._end
+    invoke = TRACKSOLVE_OT_click_room_floor.invoke
+    modal = TRACKSOLVE_OT_click_room_floor.modal
+    clicks = 4
+
+    @classmethod
+    def poll(cls, context):
+        reason = _solved_refusal(context)
+        if reason is None:
+            planes, margin, _, _ = _proxy_args(context, False)
+            reason = proxy_refusal(context.scene, _clip(context), planes, margin, [])
+        return _allowed(cls, reason)
+
+    def _prompt(self):
+        text = f"Outline wall: click corner {len(self.points) + 1} of 4 around it"
+        self.area.header_text_set(f"{text}. Esc cancels")
+        self.area.tag_redraw()
+
+    def execute(self, context):
+        clip = _clip(context)
+        corners = [tuple(p.co) for p in self.points]
+
+        def step():
+            wall = densify_wall(context.scene, clip, self.frame, corners)
+            for track in clip.tracking.tracks:
+                track.select = track.name in wall["tracks"]
+            context.scene.tracksolve.layout_selected = True
+            planes, margin, tracks, depth = _proxy_args(context)
+            report = set_proxies(context.scene, clip, planes, margin, tracks, floor_depth=depth)
+            return proxy_lines({**report, "outlined": [wall]})
 
         return _run(self, context, step)
 
@@ -1663,6 +1718,7 @@ class TRACKSOLVE_PT_layout(_Section, bpy.types.Panel):
         row = layout.row(align=True)
         row.prop(s, "layout_floor_depth", text=f"Room Floor ({unit})")
         row.operator(TRACKSOLVE_OT_click_room_floor.bl_idname, text="", icon="RESTRICT_SELECT_OFF")
+        layout.operator(TRACKSOLVE_OT_outline_wall.bl_idname, icon="MESH_PLANE")
         row = layout.row(align=True)
         row.operator(TRACKSOLVE_OT_set_proxies.bl_idname, icon="MOD_SOLIDIFY")
         row.operator(TRACKSOLVE_OT_clear_proxies.bl_idname, icon="X")
@@ -1791,6 +1847,7 @@ classes = (
     TRACKSOLVE_OT_set_proxies,
     TRACKSOLVE_OT_clear_proxies,
     TRACKSOLVE_OT_click_room_floor,
+    TRACKSOLVE_OT_outline_wall,
     TRACKSOLVE_OT_add_holdout,
     TRACKSOLVE_OT_remove_holdout,
     TRACKSOLVE_OT_click_shadow_pair,

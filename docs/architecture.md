@@ -341,6 +341,14 @@ raises `ValueError` and leaves them as they were.
    because a clicked scale cannot be cast onto the new plane, Densify deletes
    the tracks it added and restores the points, the surface, the selection and
    the frame. A refused Densify changes nothing.
+
+   An outlined wall uses the same steps on one frame. The solved points that
+   frame's camera sees inside the outline and the features detected there,
+   tracked and placed, are fitted as one plane with the robust surface fit. The
+   placed features on it are kept as Densify points, and the names of all points
+   on it become a wall's tracks for Set Proxies. Fewer than `MIN_PLANE_POINTS`
+   points refuse, and the added tracks are deleted.
+
 5. Scale stores `tracksolve_scale`: a factor from solve units to metres. Two
    tracks give it from their bundles. Two clicked points give it from the rays
    through them cast onto the surface plane, so a clicked scale is measured

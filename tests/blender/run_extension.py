@@ -8,7 +8,8 @@ Presses Track and Solve, then Find Surface and Set Surface, checks that
 Densify is enabled without pressing it, then presses Click 2 Points on two
 of the surface's markers, Click 4 Corners on four of them as a 1 x 0.5 m
 rectangle, Set Scale on two of the surface's tracks, Set Proxies with the
-first wall kept, Click Room Floor on a corner of the rectangle and a point
+first wall kept, Outline Wall on a patch of the back wall, Click Room Floor
+on a corner of the rectangle and a point
 40 pixels below it, Add Holdout over three of those corners at a typed height,
 Click Shadow Pair on the holdout's top and a point on the surface in front
 of it, Clear Light, saves the scene as BLEND and presses Bake Environment
@@ -27,6 +28,9 @@ from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Vector
 
 GROUND_QUAD = (160, 270, 480, 270, 520, 340, 120, 340)
+# The back wall from Y = 34, X = -2 to 4, Z = 5.5 to 8 on the first frame, in
+# pixels from the bottom left.
+WALL_QUAD = ((398, 305), (500, 306), (502, 350), (398, 348))
 
 clip_path, blend_path = sys.argv[sys.argv.index("--") + 1 :][:2]
 addon = "bl_ext.blender_tools.track_solve"
@@ -108,6 +112,9 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     wall = next(i for i, p in enumerate(planes) if p["facing"] == "wall")
     scene.tracksolve.layout_keep[wall] = True
     results["set_proxies"] = sorted(bpy.ops.tracksolve.set_proxies())
+    outline = [{"name": str(i), "co": co} for i, co in enumerate(WALL_QUAD)]
+    results["outline_wall"] = sorted(bpy.ops.tracksolve.outline_wall(frame=frame, points=outline))
+    results["outlined_selected"] = sorted(t.name for t in clip.tracking.tracks if t.select)
     edge = corners[0]["co"]
     below = {"name": "1", "co": (edge[0], edge[1] - 40)}
     results["click_room_floor"] = sorted(

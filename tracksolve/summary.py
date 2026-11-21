@@ -148,6 +148,12 @@ def proxy_lines(proxies):
         f"Floor: the surface's outline grown by {_n(proxies['margin'])} {unit}, "
         f"area {_n(floor['area'])} {unit}^2"
     ]
+    for o in proxies.get("outlined", []):
+        lines.append(
+            f"Outlined wall on frame {o['frame']}: {len(o['tracks'])} points on it "
+            f"({o['existing']} solved, {o['added']} of {o['detected']} new features), "
+            f"RMS {_n(o['rms'])} solve units"
+        )
     for p in proxies["planes"]:
         width, height = p["size"]
         origin = f"plane {p['plane']}" if p["plane"] else f"{p['points']} named tracks"

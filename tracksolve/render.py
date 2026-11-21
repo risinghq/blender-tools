@@ -113,10 +113,18 @@ def preview(scene, video_path, sheet_path, samples=PREVIEW_SAMPLES, percentage=P
     """Render the composite as a video and a 3 x 3 contact sheet, at low
     samples and percentage of the render size.
 
-    Returns the frames the sheet shows.
+    Returns the frames the sheet shows. Raises ValueError before cubes are
+    dropped, or when the clip's footage is missing, as the render would show
+    the cubes over black.
     """
     if scene.render.engine != "CYCLES" or not tagged(RENDER, bpy.data.node_groups):
         raise ValueError("drop cubes first, which sets the render up")
+    clip = scene.active_clip
+    footage = Path(bpy.path.abspath(clip.filepath)) if clip else None
+    if footage is None or not footage.exists():
+        raise ValueError(
+            f"the clip's footage is missing at {footage}: the render would show no plate"
+        )
     Path(video_path).parent.mkdir(parents=True, exist_ok=True)
     frame = scene.frame_current
     changes = [

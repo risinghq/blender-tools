@@ -93,8 +93,9 @@ def test_found_surface_and_scale_put_the_camera_at_its_true_height(ground):
 def test_densify_adds_points_on_the_floor_and_none_from_the_boxes(ground):
     blend, truth, _ = ground
     target = copy(blend, "densify")
-    report = done("surface", target, "--find", "--densify")
+    report = done("surface", target, "--densify")
 
+    assert report["found"] is True
     added = report["densify"]["tracks"]
     facts = measure(target, truth)
     assert len(added) >= 20, report["densify"]
@@ -119,6 +120,65 @@ def test_clicked_scale_puts_the_camera_at_its_true_height(ground):
     assert_true_height(target, truth)
 
 
+@pytest.mark.parametrize("count", [1, 3], ids=["one frame", "three frames"])
+def test_rectangle_fit_turns_a_plane_5_degrees_off_onto_the_true_one(ground, count):
+    blend, truth, facts = ground
+    corners = facts["pad_corners"]
+    frames = list(corners)
+    picked = [frames[0], frames[len(frames) // 2], frames[-1]][:count]
+    name = f"rect-{count}.blend"
+    out = steps(
+        blend,
+        ["surface", facts["ground"]],
+        ["tilt", 5],
+        ["rect", {f: corners[f] for f in picked}, [facts["pad_size"]] * 2],
+        ["save", name],
+        ["surface", facts["ground"]],
+    )
+    assert sorted(out[4]["result"]["known_rectangle"]["clicks"]) == sorted(picked)
+    known = out[2]["result"]["scale"]["known_rectangle"]
+    assert known["tilt_change_deg"] == pytest.approx(5, abs=1), known
+    for row in known["frames"].values():
+        assert max(abs(e) for e in row["side_errors"]) < 0.03, known
+        assert row["worst_angle_error_deg"] < 2, known
+    result = measure(blend.with_name(name), truth)
+    for row in result["camera"]:
+        assert row["height"] == pytest.approx(row["true"], rel=0.03), row
+        assert row["up_deg"] < 1.0, row
+
+
+def test_rect_alone_finds_the_surface_and_fits_the_rectangle(ground):
+    blend, truth, facts = ground
+    target = copy(blend, "rect-shell")
+    frame, corners = next(iter(facts["pad_corners"].items()))
+    side = facts["pad_size"]
+    report = done(
+        "surface",
+        target,
+        "--rect",
+        "--frame",
+        frame,
+        "--corners",
+        *(f"{x},{y}" for x, y in corners),
+        "--size",
+        f"{side},{side}",
+    )
+
+    assert report["found"] is True
+    known = report["scale"]["known_rectangle"]
+    assert max(abs(e) for e in known["frames"][frame]["side_errors"]) < 0.03, known
+    assert_true_height(target, truth)
+
+
+def test_floor_check_names_a_plane_that_cuts_through_the_scene(ground):
+    blend, _, facts = ground
+    out = steps(blend, ["surface", facts["ground"]], ["tilt", 19])
+    level, tilted = (o["result"]["floor_check"] for o in out)
+    assert level["flags"] == [], level
+    assert "cuts_through" in tilted["flags"], tilted
+    assert len(tilted["warnings"]) == len(tilted["flags"]), tilted
+
+
 def test_scale_before_surface_gives_the_same_scene(ground):
     blend, _, facts = ground
     a, b = (m["track"] for m in facts["markers"])
@@ -141,6 +201,7 @@ def test_refused_steps_change_nothing(ground):
     blend, _, facts = ground
     a, b = facts["ground"][:2]
     frame, pixels = list(facts["marker_pixels"].items())[0]
+    rect = dict(list(facts["pad_corners"].items())[:1])
     out = steps(
         blend,
         ["state"],
@@ -149,6 +210,7 @@ def test_refused_steps_change_nothing(ground):
         ["drop", 4, 0.1, 0.5, 1],
         ["densify"],
         ["clicked", int(frame), pixels, 1.0],
+        ["rect", rect, [1.0, 1.0]],
         ["pick", 0],
         ["find", 9],
         ["state"],
@@ -157,6 +219,7 @@ def test_refused_steps_change_nothing(ground):
         "Select 3 or ",
         "no track nam",
         "Set a surfac",
+        "Set the surf",
         "Set the surf",
         "Set the surf",
         "Find the sur",
@@ -174,6 +237,7 @@ def test_refused_steps_change_nothing(ground):
         ["drop", 4, 0.1, 0.5, 1],
         ["densify"],
         ["clicked", int(frame), pixels, 1.0],
+        ["rect", rect, [1.0, 1.0]],
         ["state"],
     )
     assert {o.get("refused") for o in out[2:-1]} == {

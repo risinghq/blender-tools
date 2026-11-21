@@ -6,7 +6,8 @@ Run it with BLENDER_USER_RESOURCES set to the user folder bin/install put
 the extension in, so the extension loads from the repository install.
 Presses Track and Solve, then Find Surface and Set Surface, checks that
 Densify is enabled without pressing it, then presses Click 2 Points on two
-of the surface's markers, Set Scale on two of the surface's tracks, Drop
+of the surface's markers, Click 4 Corners on four of them as a 1 x 0.5 m
+rectangle, Set Scale on two of the surface's tracks, Drop
 Cubes, and Planar Track on a quad of the ground in the first frame. Prints
 "EXTRESULT " and the results of the operators, "EXTREPORT " and the
 tracking report stored on the scene, and "EXTSTEPS " and JSON of what the
@@ -58,6 +59,21 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     ]
     results["click_scale"] = sorted(bpy.ops.tracksolve.click_scale(frame=frame, points=points))
     results["clicked_frame"] = json.loads(scene["tracksolve_scale"])["frame"]
+    scene.tracksolve.click_shape = "rectangle"
+    scene.tracksolve.rect_preset = "custom"
+    scene.tracksolve.rect_size = (1.0, 0.5)
+    ring = [
+        max(live, key=lambda co, sx=sx, sy=sy: sx * co[0] + sy * co[1])
+        for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    ]
+    corners = [
+        {"name": str(i), "co": (co[0] * clip.size[0], co[1] * clip.size[1])}
+        for i, co in enumerate(ring)
+    ]
+    results["click_rectangle"] = sorted(bpy.ops.tracksolve.click_scale(frame=frame, points=corners))
+    known = json.loads(scene["tracksolve_scale"])["known_rectangle"]
+    results["rectangle"] = [sorted(known["clicks"]), known["size_m"]]
+    scene.tracksolve.click_shape = "points"
     select([found[0], found[-1]])
     results["set_scale"] = sorted(bpy.ops.tracksolve.set_scale())
     scene.tracksolve.drop_count = 3

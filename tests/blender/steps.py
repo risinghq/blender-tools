@@ -6,8 +6,9 @@ STEPS_JSON is a list of [name, *arguments]. Prints "STEPS " and a list
 with, for each step, its result or the message it refused with. The
 "state" step records everything the steps may change, "cameras" the
 scene camera's world matrix on every frame, and "detach" stops the scene
-camera following the solve, and "unsolved_click" moves the stored
-clicked scale to a frame the solve has no camera for. Nothing is saved.
+camera following the solve, "unsolved_click" moves the stored clicked
+scale to a frame the solve has no camera for, "tilt" turns the stored
+surface about its X axis, and "save" writes a copy beside the file.
 """
 
 import json
@@ -21,12 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tracksolve.densify import densify  # noqa: E402
 from tracksolve.drop import drop_cubes  # noqa: E402
-from tracksolve.scene import SCALE_KEY, store, stored  # noqa: E402
+from tracksolve.scene import SCALE_KEY, SURFACE_KEY, store, stored  # noqa: E402
 from tracksolve.surface import (  # noqa: E402
     clear_setup,
     clicked_scale,
     find_surface,
+    orient,
     pick_surface,
+    rectangle_surface,
     set_scale,
     set_surface,
 )
@@ -77,6 +80,32 @@ def unsolved_click(scene, clip):
     store(scene, SCALE_KEY, {**stored(scene, SCALE_KEY), "frame": scene.frame_end + 100})
 
 
+def tilt(scene, clip, degrees):
+    """Turn the stored surface degrees about its X axis and orient the scene
+    on it, as a plane fitted that far off would."""
+    surface = stored(scene, SURFACE_KEY)
+    a = np.radians(degrees)
+    turn = np.eye(4)
+    turn[1:3, 1:3] = [[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]
+    matrix = turn @ np.array(surface["measured"]["matrix"])
+    measured = {**surface["measured"], "matrix": matrix.tolist()}
+    store(scene, SURFACE_KEY, {**surface, "measured": measured})
+    return orient(scene, clip)["surface"]
+
+
+def rect(scene, clip, clicks, size):
+    """rectangle_surface on corners given in pixels from the top left."""
+    height = clip.size[1]
+    clicks = {int(f): [(x, height - y) for x, y in c] for f, c in clicks.items()}
+    return rectangle_surface(scene, clip, clicks, size)
+
+
+def save(scene, clip, name):
+    path = str(Path(bpy.data.filepath).with_name(name))
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+    return path
+
+
 STEPS = {
     "surface": lambda s, c, names: set_surface(s, c, names),
     "scale": lambda s, c, a, b, length: set_scale(s, c, [a, b], length),
@@ -90,6 +119,9 @@ STEPS = {
     "clear": lambda s, c: clear_setup(s),
     "detach": detach,
     "unsolved_click": unsolved_click,
+    "tilt": tilt,
+    "rect": rect,
+    "save": save,
     "state": state,
     "cameras": cameras,
 }

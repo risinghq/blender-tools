@@ -19,6 +19,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from blender_tools.fixtures import MARKER_PAD  # noqa: E402
 from blender_tools.lens import Lens  # noqa: E402
 from tracksolve import rays  # noqa: E402
 from tracksolve.scene import marker_pixels, solved_points  # noqa: E402
@@ -56,7 +57,25 @@ def tracks_by_truth(scene, clip, truth):
         "raised": sorted(n for n, z in heights.items() if z > ABOVE_GROUND),
         "markers": [marker_track(clip, tracks, truth, x, y) for x, y in truth["markers"]],
         "marker_pixels": marker_pixels_on(scene, clip, truth),
+        "pad_corners": pad_corners_on(scene, clip, truth),
+        "pad_size": MARKER_PAD,
     }
+
+
+def pad_corners_on(scene, clip, truth):
+    """{frame: [[x, y], ...]}: where the true camera sees the 4 corners of
+    the first marker's pad, in order around it, in pixels from the top
+    left, on every frame that holds all 4."""
+    size = clip.size
+    x, y = truth["markers"][0]
+    half = MARKER_PAD / 2
+    ring = [(x - half, y - half), (x + half, y - half), (x + half, y + half), (x - half, y + half)]
+    out = {}
+    for frame in range(scene.frame_start, scene.frame_end + 1):
+        pixels = [true_pixel(truth, frame, (u, v, 0.002), size) for u, v in ring]
+        if all(0 <= p[0] < size[0] and 0 <= p[1] < size[1] for p in pixels):
+            out[str(frame)] = [[float(p[0]), float(size[1] - p[1])] for p in pixels]
+    return out
 
 
 def true_pixel(truth, frame, point, size):

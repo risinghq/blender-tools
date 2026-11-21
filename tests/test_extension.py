@@ -6,15 +6,11 @@ import sys
 from conftest import ROOT, blender_binary, printed, run_blender
 
 
-def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(clips, tmp_path):
+def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
+    clips, repository, tmp_path
+):
     env = {**os.environ, "BLENDER": blender_binary()}
-    repo, user = tmp_path / "repository", tmp_path / "user"
-    subprocess.run(
-        [sys.executable, str(ROOT / "tools/build.py"), "--out", str(repo)],
-        check=True,
-        capture_output=True,
-        env=env,
-    )
+    repo, user = repository, tmp_path / "user"
     version = json.loads((repo / "index.json").read_text())["data"][0]["version"]
     install = [sys.executable, str(ROOT / "bin/install"), "--repo", str(repo), "--user", str(user)]
     first = subprocess.run(install, capture_output=True, text=True, env=env)
@@ -36,6 +32,7 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(c
     assert results.pop("set_surface_with_2") is False
     assert results.pop("densify_ready") is True
     assert results.pop("clicked_frame") == 1
+    assert results.pop("rectangle") == [["1"], [1.0, 0.5]]
     assert results == dict.fromkeys(results, ["FINISHED"])
     report = printed(output, "EXTREPORT ")
     assert report["frames"]["solved"] == report["frames"]["total"] == 60

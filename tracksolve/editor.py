@@ -83,7 +83,10 @@ class ClipEditor:
 def save_blend(path):
     """Write the open file to path with paths relative to it.
 
-    The clip must resolve when this runs. A clip that does not load is
+    Refuses while a clip does not resolve: a clip that does not load is
     stored as 256x256, which corrupts its focal length in millimetres.
     """
+    lost = [c.name for c in bpy.data.movieclips if c.size[0] == 0]
+    if lost:
+        raise ValueError(f"not saving: Blender cannot read the clip {', '.join(lost)}")
     bpy.ops.wm.save_as_mainfile(filepath=str(path), relative_remap=True)

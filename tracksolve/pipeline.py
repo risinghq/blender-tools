@@ -9,6 +9,7 @@ from .editor import ClipEditor, save_blend
 from .options import resolve
 from .scene import configure_tracking, load_clip, match_scene, solved_camera
 from .solving import keyframe_candidates, parallax_survey, solve_rounds
+from .surface import clear_setup
 from .tracks import detect_and_track, drop_short, live_counts
 from .verdict import assess, little_parallax
 
@@ -34,6 +35,7 @@ def track_clip(path, options=None, save=None, log=None):
     o = resolve(options, height)
     scene = bpy.context.scene
     first, last = match_scene(scene, clip)
+    clear_setup(scene)
     total = last - first + 1
     editor = ClipEditor(clip)
     configure_tracking(clip, o)

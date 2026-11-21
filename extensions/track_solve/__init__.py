@@ -4,7 +4,20 @@ import textwrap
 import bpy
 
 from .tracksolve import track_clip
+from .tracksolve.drop import drop_cubes, drop_refusal
 from .tracksolve.pipeline import REPORT_KEY
+from .tracksolve.scene import DROP_KEY, FOUND_KEY, SCALE_KEY, SURFACE_KEY, stored
+from .tracksolve.summary import drop_lines, found_lines, scale_lines, surface_lines
+from .tracksolve.surface import (
+    find_refusal,
+    find_surface,
+    scale_refusal,
+    selected_tracks,
+    set_scale,
+    set_surface,
+    surface_refusal,
+    units,
+)
 
 VERDICT_ICONS = {"good": "CHECKMARK", "usable": "INFO", "failed": "ERROR"}
 
@@ -12,6 +25,41 @@ VERDICT_ICONS = {"good": "CHECKMARK", "usable": "INFO", "failed": "ERROR"}
 def stored_report(scene):
     raw = scene.get(REPORT_KEY)
     return json.loads(raw) if raw else None
+
+
+def _clip(context):
+    return getattr(context.space_data, "clip", None)
+
+
+def _solved_refusal(context):
+    clip = _clip(context)
+    if clip is None:
+        return "Open a clip in this editor"
+    if not clip.tracking.objects.active.reconstruction.is_valid:
+        return "Track and solve the clip first"
+    return None
+
+
+def _allowed(cls, reason):
+    if reason:
+        cls.poll_message_set(reason)
+        return False
+    return True
+
+
+def _run(operator, context, step):
+    """Run step, report a refusal as an error, and leave the scene as it was
+    when step refuses before changing it."""
+    context.window.cursor_set("WAIT")
+    try:
+        lines = step()
+    except (RuntimeError, ValueError) as e:
+        operator.report({"ERROR"}, str(e))
+        return {"CANCELLED"}
+    finally:
+        context.window.cursor_set("DEFAULT")
+    operator.report({"WARNING" if lines[-1].startswith("Warning") else "INFO"}, "; ".join(lines))
+    return {"FINISHED"}
 
 
 class TRACKSOLVE_OT_track(bpy.types.Operator):
@@ -45,6 +93,133 @@ class TRACKSOLVE_OT_track(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class TRACKSOLVE_OT_find_surface(bpy.types.Operator):
+    """Select the tracks on the plane with the most solved points, to check before Set Surface"""
+
+    bl_idname = "tracksolve.find_surface"
+    bl_label = "Find Surface"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return _allowed(cls, _solved_refusal(context) or find_refusal(_clip(context)))
+
+    def execute(self, context):
+        def step():
+            find_surface(context.scene, _clip(context))
+            return found_lines(stored(context.scene, FOUND_KEY))
+
+        return _run(self, context, step)
+
+
+class TRACKSOLVE_OT_set_surface(bpy.types.Operator):
+    """Fit the surface to the selected tracks and put it at Z = 0, +Z toward the camera"""
+
+    bl_idname = "tracksolve.set_surface"
+    bl_label = "Set Surface"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        reason = _solved_refusal(context)
+        if reason is None:
+            clip = _clip(context)
+            reason = surface_refusal(context.scene, clip, selected_tracks(clip))
+        return _allowed(cls, reason)
+
+    def execute(self, context):
+        clip = _clip(context)
+        return _run(
+            self,
+            context,
+            lambda: surface_lines(set_surface(context.scene, clip, selected_tracks(clip))),
+        )
+
+
+class TRACKSOLVE_OT_set_scale(bpy.types.Operator):
+    """Scale the scene so the 2 selected tracks are the length entered apart, in metres"""
+
+    bl_idname = "tracksolve.set_scale"
+    bl_label = "Set Scale"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        reason = _solved_refusal(context)
+        if reason is None:
+            clip = _clip(context)
+            length = context.scene.tracksolve.scale_length
+            reason = scale_refusal(context.scene, clip, selected_tracks(clip), length)
+        return _allowed(cls, reason)
+
+    def execute(self, context):
+        clip = _clip(context)
+        length = context.scene.tracksolve.scale_length
+        return _run(
+            self,
+            context,
+            lambda: scale_lines(set_scale(context.scene, clip, selected_tracks(clip), length)),
+        )
+
+
+class TRACKSOLVE_OT_drop_cubes(bpy.types.Operator):
+    """Drop rigid-body cubes onto the surface, bake their fall and set up the render"""
+
+    bl_idname = "tracksolve.drop_cubes"
+    bl_label = "Drop Cubes"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return _allowed(
+            cls, _solved_refusal(context) or drop_refusal(context.scene, _clip(context))
+        )
+
+    def execute(self, context):
+        s = context.scene.tracksolve
+        return _run(
+            self,
+            context,
+            lambda: drop_lines(
+                drop_cubes(
+                    context.scene,
+                    _clip(context),
+                    s.drop_count,
+                    s.drop_size,
+                    s.drop_height,
+                    s.drop_seed,
+                )
+            ),
+        )
+
+
+class TRACKSOLVE_settings(bpy.types.PropertyGroup):
+    scale_length: bpy.props.FloatProperty(
+        name="Length",
+        description="The real distance between the 2 selected tracks, in metres",
+        default=1.0,
+        min=0.0,
+        precision=4,
+    )
+    drop_count: bpy.props.IntProperty(
+        name="Count", description="How many cubes to drop", default=12, min=1, max=200
+    )
+    drop_size: bpy.props.FloatProperty(
+        name="Cube Size", description="The cubes' edge length", default=0.1, min=0.001, precision=3
+    )
+    drop_height: bpy.props.FloatProperty(
+        name="Drop Height",
+        description="The least height above the surface the cubes start from. "
+        "They start higher when needed to be above the top of the frame",
+        default=0.5,
+        min=0.0,
+        precision=3,
+    )
+    drop_seed: bpy.props.IntProperty(
+        name="Seed", description="Changes where the cubes land and how they turn", default=1, min=0
+    )
+
+
 def _number(value, unit, digits=3):
     return "none" if value is None else f"{value:.{digits}f} {unit}"
 
@@ -62,13 +237,38 @@ def _wrapped(layout, text, width):
         col.label(text=line, icon="DOT" if i == 0 else "BLANK1")
 
 
-class TRACKSOLVE_PT_track(bpy.types.Panel):
+def _width(context):
+    pixels_per_char = 7 * context.preferences.system.ui_scale
+    return max(20, int(context.region.width / pixels_per_char) - 4)
+
+
+def _result(layout, context, lines):
+    box = layout.box()
+    for line in lines:
+        _wrapped(box, line, _width(context))
+
+
+class TRACKSOLVE_PT_auto_track(bpy.types.Panel):
     # The toolbar's Track tab, beside Blender's own Detect, Track and Solve
     # buttons, is the tab the Movie Clip Editor opens on.
     bl_space_type = "CLIP_EDITOR"
     bl_region_type = "TOOLS"
     bl_category = "Track"
     bl_label = "Auto Track"
+
+    def draw(self, context):
+        pass
+
+
+class _Section:
+    bl_space_type = "CLIP_EDITOR"
+    bl_region_type = "TOOLS"
+    bl_category = "Track"
+    bl_parent_id = "TRACKSOLVE_PT_auto_track"
+
+
+class TRACKSOLVE_PT_track(_Section, bpy.types.Panel):
+    bl_label = "Track"
 
     def draw(self, context):
         layout = self.layout
@@ -82,11 +282,8 @@ class TRACKSOLVE_PT_track(bpy.types.Panel):
             text=f"Verdict: {report['verdict']}",
             icon=VERDICT_ICONS[report["verdict"]],
         )
-        if report["reasons"]:
-            pixels_per_char = 7 * context.preferences.system.ui_scale
-            width = max(20, int(context.region.width / pixels_per_char) - 4)
-            for reason in report["reasons"]:
-                _wrapped(box, reason, width)
+        for reason in report["reasons"]:
+            _wrapped(box, reason, _width(context))
 
         col = layout.column(align=True)
         frames = report["frames"]
@@ -104,14 +301,79 @@ class TRACKSOLVE_PT_track(bpy.types.Panel):
         _row(col, "Parallax", _number(report["parallax_px"], "px", 2))
 
 
-classes = (TRACKSOLVE_OT_track, TRACKSOLVE_PT_track)
+class TRACKSOLVE_PT_surface(_Section, bpy.types.Panel):
+    bl_label = "Surface"
+
+    def draw(self, context):
+        layout = self.layout
+        clip = _clip(context)
+        selected = len(selected_tracks(clip)) if clip else 0
+        layout.label(text=f"{selected} tracks selected")
+        row = layout.row(align=True)
+        row.operator(TRACKSOLVE_OT_find_surface.bl_idname, icon="VIEWZOOM")
+        row.operator(TRACKSOLVE_OT_set_surface.bl_idname, icon="MESH_PLANE")
+        found = stored(context.scene, FOUND_KEY)
+        surface = stored(context.scene, SURFACE_KEY)
+        if surface:
+            _result(layout, context, surface_lines(surface))
+        elif found:
+            _result(layout, context, found_lines(found))
+
+
+class TRACKSOLVE_PT_scale(_Section, bpy.types.Panel):
+    bl_label = "Scale"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.prop(context.scene.tracksolve, "scale_length", text="Length (m)")
+        layout.operator(TRACKSOLVE_OT_set_scale.bl_idname, icon="DRIVER_DISTANCE")
+        scale = stored(context.scene, SCALE_KEY)
+        if scale:
+            _result(layout, context, scale_lines(scale))
+        else:
+            _result(layout, context, ["Distances are in solve units until the scale is set"])
+
+
+class TRACKSOLVE_PT_drop(_Section, bpy.types.Panel):
+    bl_label = "Drop"
+
+    def draw(self, context):
+        layout = self.layout
+        s = context.scene.tracksolve
+        unit = "m" if units(context.scene) == "metres" else "solve units"
+        col = layout.column(align=True)
+        col.prop(s, "drop_count")
+        col.prop(s, "drop_size", text=f"Cube Size ({unit})")
+        col.prop(s, "drop_height", text=f"Drop Height ({unit})")
+        col.prop(s, "drop_seed")
+        layout.operator(TRACKSOLVE_OT_drop_cubes.bl_idname, icon="RIGID_BODY")
+        drop = stored(context.scene, DROP_KEY)
+        if drop:
+            _result(layout, context, drop_lines(drop))
+
+
+classes = (
+    TRACKSOLVE_settings,
+    TRACKSOLVE_OT_track,
+    TRACKSOLVE_OT_find_surface,
+    TRACKSOLVE_OT_set_surface,
+    TRACKSOLVE_OT_set_scale,
+    TRACKSOLVE_OT_drop_cubes,
+    TRACKSOLVE_PT_auto_track,
+    TRACKSOLVE_PT_track,
+    TRACKSOLVE_PT_surface,
+    TRACKSOLVE_PT_scale,
+    TRACKSOLVE_PT_drop,
+)
 
 
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
+    bpy.types.Scene.tracksolve = bpy.props.PointerProperty(type=TRACKSOLVE_settings)
 
 
 def unregister():
+    del bpy.types.Scene.tracksolve
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

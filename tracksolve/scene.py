@@ -1,6 +1,21 @@
-"""Scene, tracking settings and the solved camera."""
+"""Scene, tracking settings, the solved camera, and what the steps store."""
+
+import json
 
 import bpy
+import numpy as np
+
+from .placement import Lens
+
+ROLE_KEY = "tracksolve_role"
+SURFACE_KEY = "tracksolve_surface"
+FOUND_KEY = "tracksolve_found"
+SCALE_KEY = "tracksolve_scale"
+DROP_KEY = "tracksolve_drop"
+ORIGIN = "origin"
+SURFACE = "surface"
+CUBE = "cube"
+RENDER = "render"
 
 
 def load_clip(path):
@@ -44,11 +59,19 @@ def configure_tracking(clip, o):
     settings.use_default_normalization = True
 
 
-def _solver_camera(scene, clip):
+def solver_camera(scene, clip):
+    """The scene's camera that follows the solve of clip, or None."""
     for obj in scene.objects:
         for con in getattr(obj, "constraints", ()):
             if con.type == "CAMERA_SOLVER" and con.clip == clip:
                 return obj
+    return None
+
+
+def camera_refusal(scene, clip):
+    """Why the steps after the solve cannot run for want of a camera, or None."""
+    if solver_camera(scene, clip) is None:
+        return "the scene has no camera that follows the solve"
     return None
 
 
@@ -57,7 +80,7 @@ def solved_camera(scene, clip):
 
     Reuses a camera that already follows this clip.
     """
-    cam = _solver_camera(scene, clip)
+    cam = solver_camera(scene, clip)
     if cam is None:
         cam = bpy.data.objects.new("SolvedCamera", bpy.data.cameras.new("SolvedCamera"))
         scene.collection.objects.link(cam)
@@ -74,3 +97,49 @@ def solved_camera(scene, clip):
     cam.data.lens = tc.focal_length
     scene.camera = cam
     return cam
+
+
+def stored(scene, key):
+    """The JSON a step stored on scene under key, or None."""
+    raw = scene.get(key)
+    return json.loads(raw) if raw else None
+
+
+def store(scene, key, value):
+    if value is None:
+        scene.pop(key, None)
+    else:
+        scene[key] = json.dumps(value)
+
+
+def tagged(role, blocks=None):
+    """The data blocks, objects unless blocks is given, a step made for role."""
+    return [b for b in (bpy.data.objects if blocks is None else blocks) if b.get(ROLE_KEY) == role]
+
+
+def tag(block, role):
+    block[ROLE_KEY] = role
+    return block
+
+
+def reconstructed_cameras(clip):
+    """{frame: 4x4 matrix in the solve's space} of each solved frame."""
+    rec = clip.tracking.objects.active.reconstruction
+    return {c.frame: np.array(c.matrix) for c in rec.cameras}
+
+
+def camera_matrices(cam, clip):
+    """{frame: 4x4 world matrix} of cam on each solved frame.
+
+    The camera solver constraint multiplies the camera's own world matrix,
+    parent included, by the solved matrix of the frame.
+    """
+    own = np.array(cam.matrix_parent_inverse) @ np.array(cam.matrix_basis)
+    parent = np.array(cam.parent.matrix_world) if cam.parent else np.eye(4)
+    return {f: parent @ own @ m for f, m in reconstructed_cameras(clip).items()}
+
+
+def lens(clip):
+    """The clip camera's focal length and principal point in pixels."""
+    tc = clip.tracking.camera
+    return Lens(tc.focal_length_pixels, tuple(tc.principal_point_pixels), tuple(clip.size))

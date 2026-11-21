@@ -6,6 +6,8 @@ from .tracks import Exclusions, live_at, live_frames, pixel
 MIN_COMMON_TRACKS = 12
 KEYFRAME_SAMPLES = 9
 CLEAN_ERROR = 0.3
+FOCAL_SPREAD = 1.6
+RADIAL = ("k1", "k2", "k3")
 
 
 def _common(tracks, fa, fb):
@@ -68,6 +70,10 @@ def measure(clip, used):
         "worst": round(errors[-1], 4) if errors else None,
         "focal": round(cam.focal_length, 4),
         "k1": round(cam.k1, 6),
+        "distortion": {
+            "model": cam.distortion_model,
+            **{name: round(getattr(cam, name), 6) for name in RADIAL},
+        },
         "tracks": len(used),
         "bundles": len(bundled),
         "implausible_depth": len(implausible_points(cameras, points)),
@@ -161,7 +167,8 @@ def solve_rounds(editor, o, total, candidates, tripod, focals, log):
     seeds = []
     for focal, pair in [(f, p) for f in focals for p in [None, *candidates]]:
         exclusions.restore(())
-        cam.focal_length, cam.k1 = focal, 0.0
+        cam.focal_length = focal
+        _no_distortion(cam)
         history = _rounds(editor, o, total, pair, tripod, exclusions, best, log)
         kept = max(history, key=_rank)
         seeds.append(
@@ -184,6 +191,45 @@ def solve_rounds(editor, o, total, candidates, tripod, focals, log):
     tracks = editor.clip.tracking.tracks
     editor.delete([tracks[n] for n in best.excluded])
     return best.history, best.result, seeds
+
+
+def _no_distortion(cam):
+    for name in RADIAL:
+        setattr(cam, name, 0.0)
+
+
+def focal_factors(samples):
+    """samples factors spread evenly in log from 1 / FOCAL_SPREAD to
+    FOCAL_SPREAD, 1 among them when samples is odd."""
+    if samples < 2:
+        return []
+    return [FOCAL_SPREAD ** (2 * i / (samples - 1) - 1) for i in range(samples)]
+
+
+def focal_curve(editor, o, tripod, focal, samples, log):
+    """Solve the clip again with the focal fixed at focal times each of
+    focal_factors(samples), with the tracks and keyframes of the solve on
+    it, and the distortion refined from none as the solve refines it.
+    Returns [focal mm, error px, solved frames] for each, and leaves the
+    clip as it was: the clip is a copy of it made before the first solve.
+    """
+    factors = focal_factors(samples)
+    if not factors:
+        return []
+    kept = editor.snapshot()
+    cam = editor.clip.tracking.camera
+    used = list(editor.clip.tracking.tracks)
+    fixed = {**o, "refine_focal": False}
+    curve = []
+    for factor in factors:
+        cam.focal_length = focal * factor
+        _no_distortion(cam)
+        result = solve(editor, used, fixed, True, tripod)
+        error = result["error"] if result["valid"] else None
+        curve.append([round(focal * factor, 3), error, result["solved_frames"]])
+        log(f"focal fixed at {focal * factor:.2f} mm: {error} px")
+    editor.replace_clip(kept)
+    return curve
 
 
 def _rounds(editor, o, total, pair, tripod, exclusions, best, log):

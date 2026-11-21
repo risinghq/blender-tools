@@ -7,14 +7,22 @@ from pathlib import Path
 import bpy
 
 from blender_tools import plate as plates
+from blender_tools.lens_maps import clip_lens
 
 from .editor import ClipEditor, save_blend
 from .options import resolve
-from .scene import configure_tracking, load_clip, match_scene, solved_camera
-from .solving import keyframe_candidates, parallax_survey, solve_rounds
+from .scene import (
+    configure_tracking,
+    load_clip,
+    match_scene,
+    reconstructed_cameras,
+    solved_camera,
+)
+from .shutter import rolling_shutter
+from .solving import focal_curve, keyframe_candidates, parallax_survey, solve_rounds
 from .surface import clear_setup
 from .tracks import detect_and_track, drop_short, live_counts
-from .verdict import assess, focal_check, little_parallax
+from .verdict import assess, focal_check, focal_range, little_parallax
 
 REPORT_KEY = "tracksolve_report"
 START_SPREAD = (1.0, 2 / 3, 3 / 2)
@@ -37,6 +45,25 @@ def _plate_summary(plate, clip_path):
         "lens": {k: v for k, v in plate["lens"].items() if k != "tags"},
         "warnings": plate["warnings"],
     }
+
+
+def _rolling_shutter(clip, fps):
+    """What shutter.rolling_shutter finds in the clip's solve, or None for
+    pixels that are not square."""
+    try:
+        lens = clip_lens(clip)
+    except ValueError:
+        return None
+    width, height = clip.size
+    tracks = [
+        (
+            tuple(t.bundle),
+            {m.frame: (m.co[0] * width, m.co[1] * height) for m in t.markers if not m.mute},
+        )
+        for t in clip.tracking.tracks
+        if t.has_bundle
+    ]
+    return rolling_shutter(lens, reconstructed_cameras(clip), tracks, fps)
 
 
 def track_clip(path, options=None, save=None, log=None):
@@ -95,6 +122,12 @@ def track_clip(path, options=None, save=None, log=None):
     start = o["focal_length"]
     focals = [start] if focal_source != "default" else [round(start * k, 2) for k in START_SPREAD]
     history, final, seeds = solve_rounds(editor, o, total, candidates, tripod, focals, log)
+    fps = scene.render.fps / scene.render.fps_base
+    rolling = _rolling_shutter(editor.clip, fps) if final["valid"] else None
+    curve = []
+    if final["valid"]:
+        curve = focal_curve(editor, o, tripod, final["focal"], o["focal_samples"], log)
+    found = focal_range(curve, total)
     clip = editor.clip
     tracks = clip.tracking.tracks
     obj = clip.tracking.objects.active
@@ -118,6 +151,8 @@ def track_clip(path, options=None, save=None, log=None):
             "tripod": tripod,
             "implausible_depth": final["implausible_depth"],
             "focal_check": check,
+            "rolling_shutter": rolling,
+            "focal_range": found,
         }
     )
     solved_camera(scene, clip)
@@ -152,6 +187,9 @@ def track_clip(path, options=None, save=None, log=None):
         "focal_check": check,
         "plate": _plate_summary(plate, clip_path),
         "k1": final["k1"],
+        "distortion": final["distortion"],
+        "rolling_shutter": rolling,
+        "focal_curve": found,
         "keyframes": final["keyframes"],
         "solver": "tripod" if tripod else "free",
         "parallax_px": round(parallax_px, 3),

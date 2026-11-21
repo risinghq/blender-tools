@@ -335,6 +335,22 @@ class TRACKSOLVE_PT_track(_Section, bpy.types.Panel):
         _row(col, "Keyframes", f"{report['keyframes'][0]} and {report['keyframes'][1]}")
         _row(col, "Solver", report["solver"])
         _row(col, "Parallax", _number(report["parallax_px"], "px", 2))
+        rolling = report.get("rolling_shutter")
+        if rolling:
+            _row(
+                col,
+                "Rolling shutter",
+                f"{rolling['readout_ms']:g} ms, {rolling['drop'] * 100:.0f}% of error",
+            )
+        found = report.get("focal_curve")
+        if found:
+            low, high = found["range_mm"]
+            ends = {
+                (True, True): ", open both ends",
+                (True, False): ", open below",
+                (False, True): ", open above",
+            }.get(tuple(found["open"]), "")
+            _row(col, "Focal range", f"{low:.1f} to {high:.1f} mm{ends}")
         plate = report.get("plate")
         if plate is None:
             return

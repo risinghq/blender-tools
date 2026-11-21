@@ -6,6 +6,8 @@ MIN_SOLVED_FRACTION = 0.5
 GOOD_ERROR = 1.0
 USABLE_ERROR = 3.0
 FOCAL_TOLERANCE = 0.1
+FOCAL_WITHIN = 0.1
+ROLLING_DROP = 1 / 3
 
 
 def frame_ranges(frames):
@@ -47,6 +49,72 @@ def focal_check(metadata_mm, solved_mm, tolerance=FOCAL_TOLERANCE):
     }
 
 
+def focal_range(curve, total, within=FOCAL_WITHIN):
+    """The focals the clip cannot tell from the best one, or None when no
+    fixed focal solve reached every frame.
+
+    curve holds [focal mm, error px or None, solved frames] for solves with
+    the focal fixed, from the shortest focal up. The best is the least error
+    of the solves that reach all total frames; the range is the unbroken
+    run of such solves around it within the fraction within of its error.
+    An end of the range is open when the run reaches the end of the curve:
+    the clip allows focals beyond the ones tried.
+    """
+    full = [error is not None and solved == total for _, error, solved in curve]
+    if not any(full):
+        return None
+    best = min((i for i, ok in enumerate(full) if ok), key=lambda i: curve[i][1])
+    limit = curve[best][1] * (1 + within)
+
+    def near(i):
+        return 0 <= i < len(curve) and full[i] and curve[i][1] <= limit
+
+    low, high = best, best
+    while near(low - 1):
+        low -= 1
+    while near(high + 1):
+        high += 1
+    return {
+        "samples": curve,
+        "within": within,
+        "best_mm": curve[best][0],
+        "best_error_px": curve[best][1],
+        "range_mm": [curve[low][0], curve[high][0]],
+        "open": [low == 0, high == len(curve) - 1],
+    }
+
+
+def _range_line(found):
+    low, high = found["range_mm"]
+    line = (
+        f"focal {low:.1f} to {high:.1f} mm solves within {found['within'] * 100:g}% of the "
+        f"best error, {found['best_error_px']:g} px at {found['best_mm']:.1f} mm"
+    )
+    ends = [
+        name for name, is_open in zip(("shorter", "longer"), found["open"], strict=True) if is_open
+    ]
+    if ends:
+        line += f"; {' and '.join(ends)} focals than the ones tried may fit as well"
+    return line
+
+
+def _rolling_line(rolling):
+    ms, drop = rolling["readout_ms"], rolling["drop"]
+    error = rolling["error_px"]
+    if rolling["readout_frames"] == 0:
+        return "no rolling shutter: no row by row readout explains any of the residual"
+    line = (
+        f"a rolling shutter readout of {ms:g} ms explains {drop * 100:.0f}% of the "
+        f"residual, {error['global_shutter']:g} to {error['rolling_shutter']:g} px"
+    )
+    if drop > ROLLING_DROP:
+        line += (
+            ": rolling shutter is what keeps the solve from good, since the solve "
+            "takes each frame as taken at one instant"
+        )
+    return line
+
+
 def _focal_line(check):
     agrees = "agrees with" if check["agrees"] else "disagrees with"
     return (
@@ -64,6 +132,11 @@ def assess(stats):
     implausible_depth, and focal_check when the footage gave a focal. A
     focal that agrees is a reason without a flag; one that disagrees is
     flagged focal_disagrees.
+
+    stats may also hold rolling_shutter, what shutter.rolling_shutter
+    found, and focal_range, what focal_range found. Each is a reason; a
+    readout that drops the residual by more than ROLLING_DROP is flagged
+    rolling_shutter, and a range open at an end focal_unconstrained.
     """
     if not stats["valid"]:
         return {
@@ -111,6 +184,16 @@ def assess(stats):
         if not check["agrees"]:
             flags.append("focal_disagrees")
         reasons.append(_focal_line(check))
+    rolling = stats.get("rolling_shutter")
+    if rolling:
+        if rolling["drop"] > ROLLING_DROP:
+            flags.append("rolling_shutter")
+        reasons.append(_rolling_line(rolling))
+    found = stats.get("focal_range")
+    if found:
+        if any(found["open"]):
+            flags.append("focal_unconstrained")
+        reasons.append(_range_line(found))
 
     solved_fraction = 1 - len(unsolved) / total
     if solved_fraction < MIN_SOLVED_FRACTION or error > USABLE_ERROR:

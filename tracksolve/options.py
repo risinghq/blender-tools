@@ -18,6 +18,7 @@ DEFAULTS = {
     "min_track_length": 12,
     "clean_floor": 1.0,
     "solve_rounds": 12,
+    "focal_samples": 13,
 }
 
 CHOICES = {"solver": ("auto", "free", "tripod")}

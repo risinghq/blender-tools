@@ -10,7 +10,7 @@ package, `blender_tools`.
 | Path                                                      | What it holds                                                                                                      |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | [`blender_tools/`](../blender_tools/)                     | The shared package. It is built into a wheel that every extension bundles.                                         |
-| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, scale and drop steps.                                     |
+| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, scale, drop and planar steps.                             |
 | [`extensions/track_solve/`](../extensions/track_solve/)   | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version. |
 | [`bin/`](../bin/)                                         | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                    |
 | [`tools/build.py`](../tools/build.py)                     | Builds every extension and the extension repository into `dist/`.                                                  |
@@ -25,9 +25,10 @@ package, `blender_tools`.
 | [`session`](../blender_tools/session.py)     | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                             |
 | [`job`](../blender_tools/job.py)             | no  | One step a shell command hands to Blender, its report, and the refusal rule.                                                       |
 | [`report`](../blender_tools/report.py)       | no  | Writes a report JSON.                                                                                                              |
-| [`sheet`](../blender_tools/sheet.py)         | yes | Contact sheets of rendered or drawn frames.                                                                                        |
+| [`sheet`](../blender_tools/sheet.py)         | yes | Contact sheets of rendered or drawn frames, the clip through a compositor group as images, and H.264 previews.                     |
+| [`grid`](../blender_tools/grid.py)           | yes | A numbered grid image, packed into the file: the default insert. Its numbers show which way is up.                                 |
 | [`window`](../blender_tools/window.py)       | yes | Finds and fills areas of a window, scrolls a region and takes a screenshot.                                                        |
-| [`fixtures`](../blender_tools/fixtures.py)   | yes | Renders the synthetic test clips and their truth: the solve set, and the shutter set with and without a rolling shutter.           |
+| [`fixtures`](../blender_tools/fixtures.py)   | yes | Renders the synthetic test clips and their truth: the solve set, the shutter set, and the planar set's screen corners.             |
 | [`lens`](../blender_tools/lens.py)           | no  | Blender's four distortion models as libmv applies them, projection through them, the overscan canvas and the ST-maps.              |
 | [`lens_maps`](../blender_tools/lens_maps.py) | yes | Reads a clip's lens, writes its ST-maps as float EXR and undistorts its image sequence. `bin/lens`.                                |
 | [`ingest`](../blender_tools/ingest.py)       | no  | `bin/ingest`: footage to a plate, with ffprobe and ffmpeg.                                                                         |
@@ -115,7 +116,8 @@ command, which syncs every repository, including the online one.
    needed in Blender.
 5. Add tests under `tests/`. A test that needs Blender gets it from
    `conftest.blender_binary()`, which skips without one. The rendered clips come
-   from the `clips` fixture, and the shaking clips from `shutter_clips`.
+   from the `clips` fixture, the shaking clips from `shutter_clips`, and the
+   screen clip from `planar_clip`.
 
 ## Plates
 
@@ -186,3 +188,50 @@ bilinear filtering, as Nuke's STMap node does, and `lens.round_trip` measures
 the pair. [`lens_maps`](../blender_tools/lens_maps.py) writes the EXRs through
 Blender's own image writer in the `Non-Color` colour space, so the stored values
 are the map's, and undistorts each frame with the same `sample`.
+
+## Planar tracking
+
+`bin/planar` ([`planar_command`](../tracksolve/planar_command.py)) and the
+panel's Planar Track button both call `planar.planar_track` and then
+`insert.compositor`. One path through it:
+
+1. [`planar`](../tracksolve/planar.py) makes a tracking object of its own, so
+   the camera solve never sees the plane's features. It detects features inside
+   the quad, inset by half a pattern, and Blender tracks them forward and back
+   from the given frame.
+2. The marker positions, with the lens distortion taken out by
+   [`Lens`](../blender_tools/lens.py), go to
+   [`quad.track_plane`](../tracksolve/quad.py). It is plain numpy. It places
+   each feature on the plane and fits one homography per frame from the plane to
+   the frame, with RANSAC and a least squares refit. Features that miss on more
+   than 40% of their frames are rejected. No frame's fit is chained to the frame
+   before it. A frame with fewer than 4 features that agree gets no homography
+   and fails. A homography fits any 4 features, and features crowded into one
+   corner of the quad fit one that is far off at the other corners. So each
+   frame's fit also gets a corner noise in pixels. It is the corner's standard
+   deviation per pixel of feature noise, from the linearised least squares fit,
+   times the features' noise. That noise is the larger of the frame's own and
+   the median over frames that leave at least 16 equations free, so a frame
+   whose few features agree by chance is still judged by the clip's noise. A
+   frame over `max_corner_noise`, or whose homography folds the quad or puts
+   part of it behind the camera, gets no homography either. No feature is placed
+   through it, so its error cannot spread to later frames.
+3. Every 10 frames out from the given one, where fewer than 40 features hold,
+   new features are detected inside the carried quad and tracked on outward. The
+   fit then runs again.
+4. Markers the fit did not use are muted. Blender's own plane track is made from
+   the same tracks. Its solver fits each frame to the frame before, so its error
+   adds up along the clip. Its path is kept only when it stays within
+   `drift_limit` of the fit on every frame; otherwise the fit's path is written
+   into its markers. Markers on failed frames are muted.
+5. With a solved camera, the features are triangulated and a plane is fitted to
+   them with `plane.fit_surface`. Each corner is where its rays meet that plane,
+   the median over the tracked frames. A mesh with the insert on an emission
+   material goes there, parented like the camera.
+
+[`insert`](../tracksolve/insert.py) loads the image and builds the
+`Planar inserts` compositor group: the clip at render size, then a Plane Track
+Deform and an Alpha Over for each stored planar track. The Alpha Over factor is
+keyed to 0 on that track's failed frames: a muted plane marker does not stop
+Plane Track Deform from drawing. The scene keeps a summary of each planar track
+under `tracksolve_planar`, which the panel shows and the group is rebuilt from.

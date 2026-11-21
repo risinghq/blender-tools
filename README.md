@@ -20,7 +20,8 @@ After a solve, the tool puts a plane on a real surface in the footage, such as a
 table, and sets the scene's scale in metres from two tracks a known distance
 apart. It reports the camera's height above that surface. It then drops
 rigid-body cubes onto the plane and renders them, with their shadows, over the
-footage.
+footage. It also pins an image or a video to a flat thing in the footage, such
+as a phone or monitor screen.
 
 ## Install
 
@@ -220,6 +221,13 @@ last result.
 - Drop: set the count, cube size, drop height and seed, and press Drop Cubes.
   This also sets the scene up to render. Render the animation to get the footage
   with the cubes and their shadows.
+
+## Pin an image to a flat thing
+
+`bin/planar out/clip.blend --frame 30 --corners X,Y X,Y X,Y X,Y --image PATH`
+pins a still, a video or a sequence to four corners of a flat thing on one
+frame, and tracks it over the clip. The Auto Track panel's Planar section does
+the same. [docs/planar.md](docs/planar.md) says how.
 
 ## Read the report
 

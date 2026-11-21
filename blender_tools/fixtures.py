@@ -2,7 +2,7 @@
 
 Run as a module: runner.run_local(blender, module="blender_tools.fixtures",
 args=[OUT_DIR, SET]), or bin/blender on this file with -- OUT_DIR SET. SET
-is "solve", the default, or "shutter".
+is "solve", the default, "shutter" or "planar".
 
 The solve set writes OUT_DIR/motion/, OUT_DIR/rotate/ and OUT_DIR/ground/,
 each holding
@@ -21,6 +21,14 @@ Its truth.json holds the camera on each frame, which is where the middle
 row sees it from, and the readout. The shake changes the camera's speed
 from frame to frame: under a steady motion a rolling shutter only bends
 the scene, which a solve takes for its shape.
+
+The planar set renders OUT_DIR/planar/: the motion scene with a textured
+screen standing among the boxes and a thin pole in front of it, which
+crosses part of the screen as the camera moves past and turns to keep the
+screen in view. Its truth.json holds the camera on each frame, the screen's
+size and its corners in the world, and its corners on each frame in image
+pixels from the top left corner: top left, top right, bottom right, bottom
+left.
 """
 
 import json
@@ -30,7 +38,8 @@ from pathlib import Path
 
 import bpy
 import numpy as np
-from mathutils import Euler, Vector
+from bpy_extras.object_utils import world_to_camera_view
+from mathutils import Euler, Matrix, Vector
 
 FRAMES = 60
 FPS = 24
@@ -50,26 +59,31 @@ CHECKER_PART = 0.4
 READOUT = 0.8
 SHUTTER_SAMPLES = 16
 SHUTTER_KEYS = 4
+SCREEN_SIZE = (2.4, 1.5)
+SCREEN_CENTRE = (0.4, 5.0, 1.7)
+SCREEN_TURN = 25.0
+POLE = (0.1, 3.3, 1.5)
+POLE_SIZE = (0.08, 0.08, 3.0)
 
 
-def texture():
+def texture(name="speckle", seed=7, squares=1200):
     """Mid grey with scattered black and white squares: sharp corners."""
-    rng = np.random.default_rng(7)
+    rng = np.random.default_rng(seed)
     n = 1024
     arr = np.full((n, n, 4), 0.5, dtype=np.float32)
-    for _ in range(1200):
+    for _ in range(squares):
         x, y = rng.integers(0, n - 40, 2)
         w, h = rng.integers(8, 40, 2)
         arr[y : y + h, x : x + w, :3] = rng.choice((0.04, 0.96))
     arr[..., 3] = 1.0
-    img = bpy.data.images.new("speckle", n, n, alpha=False)
+    img = bpy.data.images.new(name, n, n, alpha=False)
     img.pixels = arr.ravel()
     img.pack()
     return img
 
 
 def material(img):
-    mat = bpy.data.materials.new("speckle")
+    mat = bpy.data.materials.new(img.name)
     nodes = mat.node_tree.nodes
     tex = nodes.new("ShaderNodeTexImage")
     tex.image = img
@@ -194,6 +208,48 @@ def build_ground():
         add(bpy.ops.mesh.primitive_plane_add, mark, size=MARKER_PAD, location=(x, y, 0.002))
 
 
+def build_screen():
+    """The screen, a textured quad standing among the boxes and turned
+    toward the camera, and the thin pole in front of it. Returns the
+    screen's corners in the world: top left, top right, bottom right,
+    bottom left as the camera sees it."""
+    width, height = SCREEN_SIZE
+    screen = add(
+        bpy.ops.mesh.primitive_plane_add,
+        material(texture("screen", seed=11, squares=2400)),
+        2.0,
+        size=1,
+        location=SCREEN_CENTRE,
+        rotation=(math.radians(90), 0, math.radians(SCREEN_TURN)),
+    )
+    screen.scale = (width, height, 1)
+    speckle = bpy.data.materials["speckle"]
+    pole = add(bpy.ops.mesh.primitive_cube_add, speckle, size=1, location=POLE)
+    pole.scale = POLE_SIZE
+    bpy.context.view_layer.update()
+    local = [(-0.5, 0.5, 0), (0.5, 0.5, 0), (0.5, -0.5, 0), (-0.5, -0.5, 0)]
+    return [screen.matrix_world @ Vector(c) for c in local]
+
+
+def image_corners(corners):
+    """Where the scene camera sees corners, in image pixels from the top
+    left corner of the frame."""
+    scene = bpy.context.scene
+    width, height = SIZE
+    seen = [world_to_camera_view(scene, scene.camera, c) for c in corners]
+    return [[u * width, (1 - v) * height] for u, v, _ in seen]
+
+
+def orbit(t):
+    """A camera that moves sideways, forward and up past the screen, and
+    turns to keep it near the middle of the frame."""
+    position = Vector((-2.2 + 4.4 * t, -1.2 + 0.8 * t, 1.5 + 0.4 * math.sin(math.pi * t)))
+    x, y, z = SCREEN_CENTRE
+    yaw = -math.degrees(math.atan2(x - position.x, y - position.y))
+    pitch = 90 + math.degrees(math.atan2(z - position.z, y - position.y))
+    return position, (pitch + 1.5 * math.sin(2 * math.pi * t), 2 * math.sin(math.pi * t), yaw)
+
+
 def survey(t):
     position = Vector((-0.8 + 1.6 * t, -0.2 * math.sin(math.pi * t), 1.4 + 0.5 * t))
     rotation = (55 + 3 * math.sin(math.pi * t), 0, 8 - 16 * t)
@@ -292,7 +348,28 @@ def shutter_set(out):
     render_shutter(out, "shake_rs", shake, READOUT)
 
 
-SETS = {"solve": solve_set, "shutter": shutter_set}
+def planar_set(out):
+    build_scene()
+    corners = build_screen()
+    render(
+        out,
+        "planar",
+        orbit,
+        screen={"size": list(SCREEN_SIZE), "corners": [list(c) for c in corners]},
+    )
+    path = Path(out) / "planar" / "truth.json"
+    truth = json.loads(path.read_text())
+    cam = bpy.context.scene.camera
+    pixels = {}
+    for frame, matrix in truth["frames"].items():
+        cam.matrix_world = Matrix(matrix)
+        bpy.context.view_layer.update()
+        pixels[frame] = image_corners(corners)
+    truth["screen"]["pixels"] = pixels
+    path.write_text(json.dumps(truth))
+
+
+SETS = {"solve": solve_set, "shutter": shutter_set, "planar": planar_set}
 
 
 def main():

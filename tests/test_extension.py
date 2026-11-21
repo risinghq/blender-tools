@@ -40,3 +40,6 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(c
     steps = printed(output, "EXTSTEPS ")
     assert steps["surface"]["units"] == steps["drop"]["units"] == "metres"
     assert steps["drop"]["count"] == len(steps["drop"]["cubes"]) == 3
+    planar = steps["planar"]["Planar"]
+    assert planar["plane_3d"]["placed"], planar["plane_3d"]
+    assert planar["plane_3d"]["units"] == "metres"

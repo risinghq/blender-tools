@@ -66,6 +66,13 @@ def clips(tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
+def planar_clip(tmp_path_factory):
+    """The clip of a screen seen from a moving camera, rendered once per
+    test run."""
+    return _render(tmp_path_factory.mktemp("planar"), "planar") / "planar"
+
+
+@pytest.fixture(scope="session")
 def shutter_clips(tmp_path_factory):
     """The shaking clips, one with a global and one with a rolling shutter,
     rendered once per test run."""

@@ -146,6 +146,14 @@ SOLID = {
             "focal 30.0 to 34.0 mm solves within 10% of the best error, 0.2 px at 32.0 mm",
             id="focal range closed",
         ),
+        pytest.param(
+            {"agreeing_starts": 1},
+            "usable",
+            ["unrepeatable"],
+            "no two solve starts ended on the same tracks",
+            id="no two starts agree",
+        ),
+        pytest.param({"agreeing_starts": 2}, "good", [], None, id="two starts agree"),
     ],
 )
 def test_assess(change, verdict, flags, reason):

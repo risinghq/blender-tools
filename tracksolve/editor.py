@@ -35,6 +35,23 @@ class ClipEditor:
             "region": region,
         }
 
+    def snapshot(self):
+        """A copy of the clip, its tracks and its solve as they are now."""
+        return self.clip.copy()
+
+    def discard(self, copy):
+        if copy is not None:
+            bpy.data.movieclips.remove(copy)
+
+    def replace_clip(self, clip):
+        """Put clip, a copy of this editor's clip, everywhere the clip is
+        used, remove the clip, and give the copy its name."""
+        old, name = self.clip, self.clip.name
+        old.user_remap(clip)
+        bpy.data.movieclips.remove(old)
+        clip.name = name
+        self.clip = self.space.clip = clip
+
     def goto(self, frame):
         bpy.context.scene.frame_set(frame)
         # In background mode the clip editor does not follow the scene frame.
@@ -76,8 +93,13 @@ class ClipEditor:
             bpy.ops.clip.delete_track()
 
     def solve(self):
-        with bpy.context.temp_override(**self.override):
-            bpy.ops.clip.solve_camera()
+        """Solve the camera; returns Blender's message when it cannot, else None."""
+        try:
+            with bpy.context.temp_override(**self.override):
+                bpy.ops.clip.solve_camera()
+        except RuntimeError as e:
+            return str(e).removeprefix("Error: ").strip()
+        return None
 
 
 def save_blend(path):

@@ -5,6 +5,7 @@ from .tracks import Exclusions, live_at, live_frames, pixel
 
 MIN_COMMON_TRACKS = 12
 KEYFRAME_SAMPLES = 9
+CLEAN_ERROR = 0.3
 
 
 def _common(tracks, fa, fb):
@@ -75,60 +76,130 @@ def measure(clip, used):
 
 
 def solve(editor, used, o, refine, tripod, auto_keyframes=False):
+    """Solve the clip and measure it. A solve Blender refuses leaves the
+    reconstruction of an earlier solve on the clip, so it is marked invalid
+    with no frames solved and Blender's message under "failed"."""
     _configure(editor.clip.tracking.settings, o, refine, tripod, auto_keyframes)
-    editor.solve()
-    return measure(editor.clip, used)
+    failed = editor.solve()
+    result = measure(editor.clip, used)
+    if failed:
+        result.update(valid=False, solved_frames=0, failed=failed)
+    return result
 
 
 def _rank(result):
-    return (result["valid"], result["solved_frames"], -result["error"])
+    return (
+        result["valid"],
+        result["solved_frames"],
+        -result["implausible_depth"],
+        -result["error"],
+    )
 
 
-def seed(editor, used, o, candidates, tripod, log):
-    """Solve from each candidate keyframe pair and from Blender's own
-    choice, without refining the intrinsics, and keep the best solve."""
+def _seed(editor, used, o, pair, tripod, log):
+    """Solve from the keyframe pair, or from Blender's own choice when pair
+    is None, without refining the intrinsics."""
     obj = editor.clip.tracking.objects.active
-    tries = []
-    for pair in [*candidates, None]:
-        if pair:
-            obj.keyframe_a, obj.keyframe_b = pair
-        result = solve(editor, used, o, False, tripod, pair is None)
-        log(f"keyframes {result['keyframes']}: {result['error']} px")
-        tries.append(result)
-    best = max(tries, key=_rank)
-    if best is not tries[-1]:
-        obj.keyframe_a, obj.keyframe_b = best["keyframes"]
-        best = solve(editor, used, o, False, tripod)
-    return best
+    if pair:
+        obj.keyframe_a, obj.keyframe_b = pair
+    result = solve(editor, used, o, False, tripod, pair is None)
+    log(f"keyframes {result['keyframes']}: {result['error']} px")
+    return result
 
 
-def _intrinsics(cam):
-    return cam.focal_length, cam.k1
+class _Best:
+    """The best solve so far, kept as a copy of the clip in that state.
+
+    Blender's solve of a real clip is not repeatable: the same tracks and
+    keyframes solved again can land in another minimum, pixels worse. So
+    the best state is copied when it is reached, never solved again.
+    """
+
+    def __init__(self, editor):
+        self.editor = editor
+        self.result = None
+        self.excluded = set()
+        self.history = None
+        self.copy = None
+
+    def offer(self, result, excluded, history):
+        if self.result is not None and _rank(result) <= _rank(self.result):
+            return
+        self.editor.discard(self.copy)
+        self.copy = self.editor.snapshot()
+        self.result, self.excluded, self.history = result, set(excluded), history
 
 
-def _set_intrinsics(cam, values):
-    cam.focal_length, cam.k1 = values
+def clean(result, total):
+    """True for a solve no other start focal needs to beat: every frame
+    solved, no point at or behind the camera, under CLEAN_ERROR pixels."""
+    return (
+        result is not None
+        and result["valid"]
+        and result["solved_frames"] == total
+        and result["implausible_depth"] == 0
+        and result["error"] < CLEAN_ERROR
+    )
 
 
-def solve_rounds(editor, o, total, candidates, tripod, log):
-    """Solve, mute the outliers of the solve, and solve again.
+def solve_rounds(editor, o, total, candidates, tripod, focals, log):
+    """Run the rounds from each seed in turn, a start focal of focals with
+    Blender's own keyframe choice or a candidate pair, until the best round
+    is clean, and end with the clip in the best round.
+
+    A seed's error before the intrinsics are refined does not tell which
+    seed refines to the best solve: from a poor seed or start focal the
+    refined focal can drift far from the lens, or settle in another minimum.
+    So each seed runs its rounds with every track in use, and costs about
+    as much as the first. The clip is then replaced by the copy of the best
+    round, and the tracks that round excluded are deleted.
+    Returns (history of the winning seed, its best round, one summary per seed).
+    """
+    cam = editor.clip.tracking.camera
+    exclusions = Exclusions(editor.clip.tracking.tracks)
+    best = _Best(editor)
+    seeds = []
+    for focal, pair in [(f, p) for f in focals for p in [None, *candidates]]:
+        exclusions.restore(())
+        cam.focal_length, cam.k1 = focal, 0.0
+        history = _rounds(editor, o, total, pair, tripod, exclusions, best, log)
+        kept = max(history, key=_rank)
+        seeds.append(
+            {
+                "start_focal": focal,
+                "keyframes": history[0]["keyframes"],
+                "seed_error": history[0]["error"],
+                "error": kept["error"],
+                "focal": kept["focal"],
+                "rounds": len(history),
+            }
+        )
+        log(
+            f"seed {focal} mm {history[0]['keyframes']}: "
+            f"{kept['error']} px, focal {kept['focal']} mm"
+        )
+        if clean(best.result, total):
+            break
+    editor.replace_clip(best.copy)
+    tracks = editor.clip.tracking.tracks
+    editor.delete([tracks[n] for n in best.excluded])
+    return best.history, best.result, seeds
+
+
+def _rounds(editor, o, total, pair, tripod, exclusions, best, log):
+    """Solve from pair, mute the outliers of the solve, and solve again,
+    offering each round to best.
 
     A round mutes the tracks whose error is above twice the round's average,
     never below clean_floor pixels. The rounds stop when a solve misses a
-    frame, nothing is left to mute, or solve_rounds is reached. The best
-    round is then restored and solved again, so the clip ends in that state.
-    Returns (history, final result).
+    frame, nothing is left to mute, or solve_rounds is reached.
+    Returns the history of the rounds.
     """
-    clip = editor.clip
-    cam = clip.tracking.camera
-    exclusions = Exclusions(clip.tracking.tracks)
     history = []
-    best = None
     for index in range(o["solve_rounds"]):
-        start = _intrinsics(cam)
         refine = index > 0
         if index == 0:
-            result = seed(editor, exclusions.used(), o, candidates, tripod, log)
+            result = _seed(editor, exclusions.used(), o, pair, tripod, log)
         else:
             result = solve(editor, exclusions.used(), o, refine, tripod)
         result.update(round=index, refined=refine)
@@ -137,8 +208,7 @@ def solve_rounds(editor, o, total, candidates, tripod, log):
             f"round {index}: {result['solved_frames']}/{total} frames, "
             f"{result['error']} px, focal {result['focal']} mm"
         )
-        if best is None or _rank(result) > _rank(best["result"]):
-            best = {"result": result, "excluded": exclusions.names, "start": start}
+        best.offer(result, exclusions.names, history)
         if not result["valid"] or result["solved_frames"] < total:
             break
         limit = max(o["clean_floor"], 2 * result["error"])
@@ -147,13 +217,4 @@ def solve_rounds(editor, o, total, candidates, tripod, log):
         if not bad:
             break
         exclusions.exclude(bad)
-
-    final = history[-1]
-    if best["result"] is not final:
-        exclusions.restore(best["excluded"])
-        _set_intrinsics(cam, best["start"])
-        final = solve(editor, exclusions.used(), o, best["result"]["refined"], tripod)
-        final.update(round=best["result"]["round"], refined=best["result"]["refined"])
-        log(f"restored round {final['round']}: {final['error']} px")
-    editor.delete([clip.tracking.tracks[n] for n in exclusions.names])
-    return history, final
+    return history

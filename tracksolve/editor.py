@@ -57,15 +57,22 @@ class ClipEditor:
         # In background mode the clip editor does not follow the scene frame.
         self.space.clip_user.frame_current = frame
 
+    @property
+    def tracks(self):
+        """The point tracks of the active tracking object, which every
+        operator here works on."""
+        return self.clip.tracking.objects.active.tracks
+
     def _select(self, chosen):
         names = {t.name for t in chosen}
-        for track in self.clip.tracking.tracks:
+        for track in self.tracks:
             track.select = track.name in names
+        for plane in self.clip.tracking.objects.active.plane_tracks:
+            plane.select = False
 
     def detect(self, frame, threshold, min_distance, margin):
         """Add features on frame and return the new tracks."""
-        tracks = self.clip.tracking.tracks
-        before = {t.name for t in tracks}
+        before = {t.name for t in self.tracks}
         self.goto(frame)
         self._select([])
         with bpy.context.temp_override(**self.override):
@@ -75,11 +82,12 @@ class ClipEditor:
                 min_distance=min_distance,
                 margin=margin,
             )
-        return [t for t in tracks if t.name not in before]
+        return [t for t in self.tracks if t.name not in before]
 
-    def track(self, tracks, frame):
-        """Track tracks from frame to both ends of the clip."""
-        for backwards in (False, True):
+    def track(self, tracks, frame, directions=(False, True)):
+        """Track tracks from frame to both ends of the clip, or to the ends
+        directions names: False forwards, True backwards."""
+        for backwards in directions:
             self.goto(frame)
             self._select(tracks)
             with bpy.context.temp_override(**self.override):
@@ -91,6 +99,17 @@ class ClipEditor:
         self._select(tracks)
         with bpy.context.temp_override(**self.override):
             bpy.ops.clip.delete_track()
+
+    def plane_track(self, tracks, frame):
+        """Blender's plane track through tracks, made on frame, which
+        Blender then carries over the clip by the tracks' motion."""
+        planes = self.clip.tracking.objects.active.plane_tracks
+        before = {p.name for p in planes}
+        self.goto(frame)
+        self._select(tracks)
+        with bpy.context.temp_override(**self.override):
+            bpy.ops.clip.create_plane_track()
+        return next(p for p in planes if p.name not in before)
 
     def solve(self):
         """Solve the camera; returns Blender's message when it cannot, else None."""

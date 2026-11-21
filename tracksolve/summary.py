@@ -1,6 +1,8 @@
 """Short lines that state a step's result, for the panel and the shell.
 Plain Python, no bpy."""
 
+from .verdict import frame_ranges
+
 
 def _unit(report):
     return "m" if report["units"] == "metres" else "solve units"
@@ -52,6 +54,31 @@ def lens_lines(report):
         f"{over['pad_px'][0]} and {over['pad_px'][1]} px each side",
         f"Round trip: {trip['rms']:.2g} px RMS, worst {trip['worst']:.2g} px",
     ]
+
+
+def planar_lines(name, summary):
+    """Lines for the summary planar.planar_track stores of the plane track
+    name."""
+    frames = summary["frames"]
+    kept = "Blender's plane solver" if summary["solver"] == "blender" else "the fit"
+    lines = [
+        f"{name}: {summary['verdict']}, {frames['tracked']} of {frames['total']} frames",
+        f"Fit error: worst {_n(summary['fit_error_px'])} px; corner drift: worst "
+        + (f"{_n(summary['drift_px'])} px" if summary["drift_px"] is not None else "unmeasured"),
+        f"Blender's solver drifts {_n(summary['blender_drift_px'])} px from the fit, {kept} kept",
+        f"Features on the plane: at least {summary['features_min']} a frame",
+    ]
+    if frames["failed"]:
+        lines.append(f"Failed: {len(frames['failed'])} frames, {frame_ranges(frames['failed'])}")
+    plane = summary["plane_3d"]
+    if plane and plane["placed"]:
+        unit = _unit(plane)
+        normal = ", ".join(f"{v:.3f}" for v in plane["normal"])
+        width, height = plane["size"]
+        lines.append(f"3D plane: {_n(width)} x {_n(height)} {unit}, normal ({normal})")
+    elif plane:
+        lines.append(f"No 3D plane: {plane['reason']}")
+    return lines
 
 
 def drop_lines(drop):

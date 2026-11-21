@@ -2,18 +2,30 @@
 job whose JSON names the command and holds its arguments and output paths.
 """
 
+from pathlib import Path
+
 import bpy
 
+from blender_tools import plate as plates
 from blender_tools.job import main, refuse, say
 from blender_tools.lens_maps import write_lens
 
+from . import insert as inserts
+from . import planar as planars
 from .drop import drop_cubes
 from .editor import save_blend
 from .pipeline import track_clip
 from .render import preview
-from .scene import FOUND_KEY, SURFACE_KEY, stored
+from .scene import FOUND_KEY, SURFACE_KEY, load_clip, match_scene, stored
 from .sheet import contact_sheet, track_labels
-from .summary import drop_lines, found_lines, lens_lines, scale_lines, surface_lines
+from .summary import (
+    drop_lines,
+    found_lines,
+    lens_lines,
+    planar_lines,
+    scale_lines,
+    surface_lines,
+)
 from .surface import find_surface, set_scale, set_surface
 
 
@@ -93,6 +105,45 @@ def preview_step(job):
     }
 
 
+def _planar_clip(job):
+    """The scene and clip the planar step works on: the open file's, or the
+    clip the job names loaded into an empty scene."""
+    if not job["clip"]:
+        scene = bpy.context.scene
+        if scene.active_clip is None:
+            refuse("the file has no clip: run bin/track first, or give a clip")
+        return scene, scene.active_clip
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    plate = plates.read(job["clip"])
+    clip = load_clip(job["clip"])
+    if plate:
+        clip.colorspace_settings.name = plate["plate"]["colour_space"]
+    scene = bpy.context.scene
+    match_scene(scene, clip, plates.rate(plate) if plate else None)
+    return scene, clip
+
+
+def planar(job):
+    scene, clip = _planar_clip(job)
+    insert = inserts.load_insert(job["image"])
+    name = job["name"]
+    report = planars.planar_track(
+        scene, clip, job["frame"], job["corners"], name, insert, say, job["options"]
+    )
+    for line in planar_lines(name, planars.stored(scene)[name]):
+        say(line)
+    Path(job["report"]).parent.mkdir(parents=True, exist_ok=True)
+    tree = inserts.compositor(clip, planars.inserts(clip, scene))
+    frames = inserts.preview(scene, clip, tree, job["video"], job["sheet"])
+    save_blend(job["blend"])
+    return {
+        **report,
+        "blend": job["blend"],
+        "contact_sheet": {"path": job["sheet"], "frames": frames},
+        "video": job["video"],
+    }
+
+
 COMMANDS = {
     "track": track,
     "surface": surface,
@@ -100,6 +151,7 @@ COMMANDS = {
     "drop": drop,
     "preview": preview_step,
     "lens": lens,
+    "planar": planar,
 }
 
 if __name__ == "__main__":

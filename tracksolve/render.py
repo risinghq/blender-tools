@@ -1,15 +1,13 @@
 """The render that lays the dropped cubes and their shadows over the
 footage, and its preview."""
 
-import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 
 import bpy
 import numpy as np
 from mathutils import Matrix
 
-from blender_tools.sheet import TILE_WIDTH, render_tile, sheet_frames, write_sheet
+from blender_tools.sheet import changed, render_sheet, write_video
 
 from .scene import RENDER, tag, tagged
 
@@ -111,64 +109,23 @@ def setup_render(scene, clip, camera_matrices):
     _compositor(scene, clip)
 
 
-@contextmanager
-def _preview_settings(scene, samples, percentage):
-    """Low samples at a fraction of the resolution, restored afterwards."""
-    changes = [
-        (scene.cycles, "samples", samples),
-        (scene.render, "resolution_percentage", percentage),
-        (scene.render, "filepath", scene.render.filepath),
-        (scene.render, "use_file_extension", scene.render.use_file_extension),
-        (scene.render.image_settings, "media_type", scene.render.image_settings.media_type),
-        (scene.render.image_settings, "file_format", scene.render.image_settings.file_format),
-        (scene.render.image_settings, "color_mode", scene.render.image_settings.color_mode),
-    ]
-    saved = [(owner, name, getattr(owner, name)) for owner, name, _ in changes]
-    frame = scene.frame_current
-    for owner, name, value in changes:
-        setattr(owner, name, value)
-    try:
-        yield
-    finally:
-        for owner, name, value in reversed(saved):
-            setattr(owner, name, value)
-        scene.frame_set(frame)
-
-
-def _video(scene, path):
-    """Render the animation to an H.264 file at path."""
-    settings = scene.render.image_settings
-    settings.media_type = "VIDEO"
-    settings.file_format = "FFMPEG"
-    settings.color_mode = "RGB"
-    ffmpeg = scene.render.ffmpeg
-    ffmpeg.format = "MPEG4"
-    ffmpeg.codec = "H264"
-    ffmpeg.constant_rate_factor = "MEDIUM"
-    scene.render.use_file_extension = False
-    scene.render.filepath = str(path)
-    bpy.ops.render.render(animation=True)
-
-
-def _sheet(scene, path):
-    settings = scene.render.image_settings
-    settings.media_type = "IMAGE"
-    settings.file_format = "PNG"
-    settings.color_mode = "RGBA"
-    frames = sheet_frames(scene.frame_start, scene.frame_end)
-    with tempfile.TemporaryDirectory() as folder:
-        write_sheet([render_tile(scene, f, folder, TILE_WIDTH) for f in frames], path)
-    return frames
-
-
 def preview(scene, video_path, sheet_path, samples=PREVIEW_SAMPLES, percentage=PREVIEW_PERCENTAGE):
-    """Render the composite as a video and a 3 x 3 contact sheet.
+    """Render the composite as a video and a 3 x 3 contact sheet, at low
+    samples and percentage of the render size.
 
     Returns the frames the sheet shows.
     """
     if scene.render.engine != "CYCLES" or not tagged(RENDER, bpy.data.node_groups):
         raise ValueError("drop cubes first, which sets the render up")
     Path(video_path).parent.mkdir(parents=True, exist_ok=True)
-    with _preview_settings(scene, samples, percentage):
-        _video(scene, video_path)
-        return _sheet(scene, sheet_path)
+    frame = scene.frame_current
+    changes = [
+        (scene.cycles, "samples", samples),
+        (scene.render, "resolution_percentage", percentage),
+    ]
+    try:
+        with changed(changes):
+            write_video(scene, video_path, percentage)
+            return render_sheet(scene, sheet_path)
+    finally:
+        scene.frame_set(frame)

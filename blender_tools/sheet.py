@@ -1,6 +1,8 @@
-"""Contact sheets: frames rendered as tiles of a fixed width, dots drawn on
-them, and the tiles written as one PNG."""
+"""Previews: contact sheets of frames rendered as tiles of a fixed width,
+with dots drawn on them and written as one PNG, and the frames rendered as
+a video. Each render setting a preview changes is restored afterwards."""
 
+import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -74,6 +76,22 @@ def write_sheet(tiles, path, columns=COLUMNS):
     write_png(rows[::-1], path)
 
 
+def render_sheet(scene, path):
+    """Render sheet_frames of the scene's frame range as tiles and write
+    them as one sheet at path. Returns the frames."""
+    settings = scene.render.image_settings
+    changes = [
+        (settings, "media_type", "IMAGE"),
+        (settings, "file_format", "PNG"),
+        (settings, "color_mode", "RGBA"),
+        (scene.render, "filepath", scene.render.filepath),
+    ]
+    frames = sheet_frames(scene.frame_start, scene.frame_end)
+    with changed(changes), tempfile.TemporaryDirectory() as folder:
+        write_sheet([render_tile(scene, f, folder, TILE_WIDTH) for f in frames], path)
+    return frames
+
+
 def _frame_compositor(clip):
     tree = bpy.data.node_groups.new("blender-tools clip frame", "CompositorNodeTree")
     tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
@@ -85,20 +103,11 @@ def _frame_compositor(clip):
 
 
 @contextmanager
-def clip_render(scene, clip):
-    """Render settings that output the clip's frames as they are, restored
-    afterwards."""
-    tree = _frame_compositor(clip)
-    changes = [
-        (scene.render, "engine", "BLENDER_WORKBENCH"),
-        (scene, "compositing_node_group", tree),
-        (scene.render.image_settings, "file_format", "PNG"),
-        (scene.view_settings, "view_transform", "Standard"),
-        (scene.view_settings, "look", "None"),
-        (scene.render, "filepath", scene.render.filepath),
-    ]
+def changed(changes):
+    """Each (owner, name, value) in changes set, and set back afterwards in
+    the same order, so a setting whose choices hang on an earlier one, as
+    the file format hangs on the media type, comes after it."""
     saved = [(owner, name, getattr(owner, name)) for owner, name, _ in changes]
-    frame = scene.frame_current
     for owner, name, value in changes:
         setattr(owner, name, value)
     try:
@@ -106,5 +115,49 @@ def clip_render(scene, clip):
     finally:
         for owner, name, value in saved:
             setattr(owner, name, value)
-        bpy.data.node_groups.remove(tree)
+
+
+@contextmanager
+def clip_render(scene, clip, tree=None):
+    """Render settings that output the clip's frames as they are, or as the
+    compositor node group tree makes them, restored afterwards."""
+    own = tree is None
+    if own:
+        tree = _frame_compositor(clip)
+    changes = [
+        (scene.render, "engine", "BLENDER_WORKBENCH"),
+        (scene, "compositing_node_group", tree),
+        (scene.render.image_settings, "media_type", "IMAGE"),
+        (scene.render.image_settings, "file_format", "PNG"),
+        (scene.view_settings, "view_transform", "Standard"),
+        (scene.view_settings, "look", "None"),
+        (scene.render, "filepath", scene.render.filepath),
+    ]
+    frame = scene.frame_current
+    try:
+        with changed(changes):
+            yield
+    finally:
+        if own:
+            bpy.data.node_groups.remove(tree)
         scene.frame_set(frame)
+
+
+def write_video(scene, path, percentage=100):
+    """Render the scene's frames to an H.264 file at path, at percentage of
+    the render size. The render settings are restored afterwards."""
+    settings = scene.render.image_settings
+    ffmpeg = scene.render.ffmpeg
+    changes = [
+        (scene.render, "resolution_percentage", percentage),
+        (settings, "media_type", "VIDEO"),
+        (settings, "file_format", "FFMPEG"),
+        (settings, "color_mode", "RGB"),
+        (ffmpeg, "format", "MPEG4"),
+        (ffmpeg, "codec", "H264"),
+        (ffmpeg, "constant_rate_factor", "MEDIUM"),
+        (scene.render, "use_file_extension", False),
+        (scene.render, "filepath", str(path)),
+    ]
+    with changed(changes):
+        bpy.ops.render.render(animation=True)

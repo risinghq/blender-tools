@@ -1,4 +1,8 @@
-"""Tracking options. Pixel sizes are for 1080 lines and scale to the clip."""
+"""Tracking options. Pixel sizes are for 1080 lines and scale to the clip.
+
+DEFAULTS are the camera track's, PLANAR_DEFAULTS the planar track's. Each
+has its SCALED sizes with their smallest values.
+"""
 
 DEFAULTS = {
     "detect_every": 8,
@@ -21,16 +25,44 @@ DEFAULTS = {
     "focal_samples": 13,
 }
 
-CHOICES = {"solver": ("auto", "free", "tripod")}
+CHOICES = {
+    "solver": ("auto", "free", "tripod"),
+    "pattern_match": ("KEYFRAME", "PREV_FRAME"),
+}
 
 SCALED = {"min_distance": 8, "margin": 8, "pattern_size": 11, "search_size": 41}
 
+PLANAR_DEFAULTS = {
+    "pattern_size": 31,
+    "search_size": 121,
+    "motion_model": "Affine",
+    "pattern_match": "KEYFRAME",
+    "correlation_min": 0.75,
+    "detect_threshold": 0.001,
+    "detect_every": 10,
+    "spacing": 0.08,
+    "min_spacing": 6,
+    "fit_threshold": 1.5,
+    "drift_limit": 0.5,
+    "target_features": 40,
+    "max_corner_noise": 1.5,
+    "min_parallax_deg": 1.0,
+}
 
-def parse(key, text):
+PLANAR_SCALED = {
+    "pattern_size": 11,
+    "search_size": 41,
+    "fit_threshold": 1.0,
+    "drift_limit": 0.25,
+    "max_corner_noise": 0.5,
+}
+
+
+def parse(key, text, defaults=DEFAULTS):
     """Convert text to the type of the default for key."""
-    if key not in DEFAULTS:
+    if key not in defaults:
         raise ValueError(f"unknown option {key!r}")
-    kind = type(DEFAULTS[key])
+    kind = type(defaults[key])
     if kind is bool:
         if text.lower() not in ("1", "0", "true", "false", "yes", "no"):
             raise ValueError(f"{key} takes true or false, not {text!r}")
@@ -41,13 +73,27 @@ def parse(key, text):
     return value
 
 
-def resolve(options, height):
-    """Defaults updated with options, pixel sizes scaled to height."""
-    unknown = sorted(set(options or {}) - set(DEFAULTS))
+def parse_pairs(pairs, defaults=DEFAULTS):
+    """{key: value} from KEY=VALUE texts, each value of its default's type."""
+    out = {}
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep:
+            raise ValueError(f"--set takes KEY=VALUE, not {pair!r}")
+        out[key] = parse(key, value, defaults)
+    return out
+
+
+def resolve(options, height, defaults=DEFAULTS, scaled=SCALED):
+    """defaults updated with options, the scaled sizes not in options
+    scaled to height."""
+    unknown = sorted(set(options or {}) - set(defaults))
     if unknown:
         raise ValueError(f"unknown options: {', '.join(unknown)}")
-    merged = {**DEFAULTS, **(options or {})}
-    for key, smallest in SCALED.items():
+    merged = {**defaults, **(options or {})}
+    for key, smallest in scaled.items():
         if key not in (options or {}):
-            merged[key] = max(smallest, round(merged[key] * height / 1080))
+            value = merged[key] * height / 1080
+            value = round(value) if isinstance(merged[key], int) else round(value, 3)
+            merged[key] = max(smallest, value)
     return merged

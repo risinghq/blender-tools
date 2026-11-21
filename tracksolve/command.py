@@ -8,7 +8,7 @@ from blender_tools import job as jobs
 from blender_tools import plate
 from blender_tools.runner import binary, host_path
 
-from .options import DEFAULTS, parse
+from .options import DEFAULTS, parse_pairs
 
 
 def arguments(argv):
@@ -38,15 +38,10 @@ def arguments(argv):
         + ", ".join(f"{k}={v}" for k, v in DEFAULTS.items()),
     )
     args = parser.parse_args(argv)
-    options = {}
-    for pair in args.options:
-        key, sep, value = pair.partition("=")
-        if not sep:
-            parser.error(f"--set takes KEY=VALUE, not {pair!r}")
-        try:
-            options[key] = parse(key, value)
-        except ValueError as e:
-            parser.error(str(e))
+    try:
+        options = parse_pairs(args.options)
+    except ValueError as e:
+        parser.error(str(e))
     clip = args.clip.resolve()
     if not plate.is_plate(clip):
         return clip, args.out, options, clip.stem

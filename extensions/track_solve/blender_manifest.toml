@@ -16,5 +16,6 @@ paths_exclude_pattern = [
   "__pycache__/",
   "/tracksolve/command.py",
   "/tracksolve/headless.py",
+  "/tracksolve/planar_command.py",
   "/tracksolve/shell.py",
 ]

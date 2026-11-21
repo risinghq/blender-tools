@@ -95,10 +95,16 @@ def clips(tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
-def planar_clip(tmp_path_factory):
-    """The clip of a screen seen from a moving camera, rendered once per
-    test run."""
-    return _render(tmp_path_factory.mktemp("planar"), "planar") / "planar"
+def planar_clips(tmp_path_factory):
+    """The clips of a screen seen from a moving camera: planar keeps it in
+    view, planar_pan turns away from it and back. Rendered once per test
+    run."""
+    return _render(tmp_path_factory.mktemp("planar"), "planar")
+
+
+@pytest.fixture(scope="session")
+def planar_clip(planar_clips):
+    return planar_clips / "planar"
 
 
 @pytest.fixture(scope="session")

@@ -8,6 +8,10 @@ quarter in from the left, and +Z along the top.
 
 import numpy as np
 
+LUMINANCE = np.array([0.2126, 0.7152, 0.0722])
+COARSE = (64, 32)
+MIN_SEEN = 0.5
+
 
 def directions(width, height):
     """Unit world directions through the centres of a width x height
@@ -37,3 +41,98 @@ def solid_angles(width, height):
     v = (np.arange(height + 1)) / height
     band = np.diff(np.sin((v - 0.5) * np.pi)) * 2 * np.pi / width
     return np.repeat(band[:, None], width, axis=1)
+
+
+def _halve(values):
+    """Sums of 2 x 2 blocks: rows pair up, and columns, which wrap round the
+    panorama, pair up too. An odd last row stays alone."""
+    if values.shape[0] % 2:
+        values = np.concatenate([values, np.zeros_like(values[:1])])
+    if values.shape[1] % 2:
+        values = np.concatenate([values, values[:, :1]], axis=1)
+    return values[0::2] + values[1::2]
+
+
+def _halve_both(values):
+    rows = _halve(values)
+    return _halve(rows.swapaxes(0, 1)).swapaxes(0, 1)
+
+
+def _double(values, shape):
+    """values grown to shape, twice its size, and smoothed by a 1 2 1 kernel
+    that wraps across and stops at the top and bottom rows."""
+    grown = np.repeat(np.repeat(values, 2, axis=0), 2, axis=1)[: shape[0], : shape[1]]
+    across = (np.roll(grown, 1, axis=1) + 2 * grown + np.roll(grown, -1, axis=1)) / 4
+    up = np.concatenate([across[:1], across[:-1]])
+    down = np.concatenate([across[1:], across[-1:]])
+    return (up + 2 * across + down) / 4
+
+
+def fill(rgb, seen):
+    """rgb, (height, width, 3), with each direction that seen does not mark
+    filled smoothly from the seen ones, the nearer weighing more: a
+    pull-push pyramid, which averages the seen pixels into ever coarser
+    levels and paints each hole from the finest level that reaches it,
+    smoothed. Seen pixels keep their values."""
+    rgb = np.asarray(rgb, float)
+    weight = np.asarray(seen, float)
+    if not weight.any():
+        raise ValueError("no direction is seen, so there is nothing to fill from")
+    levels = [(rgb * weight[..., None], weight)]
+    while min(levels[-1][1].shape) > 1:
+        total, count = levels[-1]
+        levels.append((_halve_both(total), _halve_both(count)))
+    total, count = levels[-1]
+    estimate = total.sum(axis=(0, 1)) / count.sum() * np.ones_like(total)
+    for total, count in reversed(levels[:-1]):
+        coarse = _double(estimate, count.shape)
+        own = np.divide(
+            total, count[..., None], out=np.zeros_like(total), where=count[..., None] > 0
+        )
+        share = np.clip(count, 0, 1)[..., None]
+        estimate = share * own + (1 - share) * coarse
+    out = rgb.copy()
+    holes = ~np.asarray(seen, bool)
+    out[holes] = estimate[holes]
+    return out
+
+
+def irradiance(rgb, normal):
+    """The light rgb, a panorama of radiance, puts on a surface facing
+    normal, unblocked: the sum of radiance times the cosine over the
+    hemisphere."""
+    rgb = np.asarray(rgb, float)
+    height, width = rgb.shape[:2]
+    cosine = np.clip(directions(width, height) @ np.asarray(normal, float), 0, None)
+    weights = cosine * solid_angles(width, height)
+    return (rgb * weights[..., None]).sum(axis=(0, 1))
+
+
+def brightest(rgb, seen, angle, min_elevation=0.0):
+    """The direction whose cap of angle across, in radians, holds the
+    brightest seen light, at least min_elevation above the horizon, and
+    the cap's mean radiance. Only caps at least MIN_SEEN seen count.
+    Returns None when no cap does."""
+    rgb = np.asarray(rgb, float)
+    height, width = rgb.shape[:2]
+    luminance = rgb @ LUMINANCE
+    area = solid_angles(width, height)
+    weight = np.asarray(seen, float) * area
+    steps = int(np.log2(width // COARSE[0]))
+    sums = [luminance * weight, weight, area, rgb * weight[..., None]]
+    for _ in range(max(steps, 0)):
+        sums = [_halve_both(s) for s in sums]
+    lit, seen_area, full_area, colour = sums
+    rows, columns = seen_area.shape
+    dirs = directions(columns, rows).reshape(-1, 3)
+    lit, seen_area, full_area = lit.ravel(), seen_area.ravel(), full_area.ravel()
+    colour = colour.reshape(-1, 3)
+    inside = dirs @ dirs.T >= np.cos(angle / 2)
+    cap_seen = inside @ seen_area
+    cap_full = inside @ full_area
+    mean = np.divide(inside @ lit, cap_seen, out=np.zeros_like(cap_seen), where=cap_seen > 0)
+    ok = (cap_seen >= MIN_SEEN * cap_full) & (dirs[:, 2] >= np.sin(min_elevation))
+    if not ok.any():
+        return None
+    best = int(np.argmax(np.where(ok, mean, -np.inf)))
+    return dirs[best], (inside[best] @ colour) / cap_seen[best]

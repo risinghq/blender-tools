@@ -27,6 +27,8 @@ from .tracksolve.lengths import PRESETS, RECTANGLES
 from .tracksolve.light import (
     ALBEDO,
     AMBIENT_SHARE,
+    BAKE_FIRST,
+    SOFT_KEY,
     add_pair,
     bake_environment,
     clear_pairs,
@@ -35,6 +37,7 @@ from .tracksolve.light import (
     light_report,
     light_step,
     set_kind,
+    set_mode,
     set_penumbra,
     set_reference,
 )
@@ -755,10 +758,24 @@ def _has_pairs(scene):
     return bool((stored(scene, LIGHT_KEY) or {}).get("pairs"))
 
 
-def _light_poll(cls, context, pairs=True):
+def _soft(settings):
+    return settings.light_mode == "soft"
+
+
+def _light_mode(settings):
+    """The mode and soft key share the panel's choice passes to a step."""
+    if _soft(settings):
+        return {"mode": "soft", "soft_key": settings.light_soft_key}
+    return {"mode": "shadows"}
+
+
+def _light_poll(cls, context, pairs=True, environment=False):
     reason = _solved_refusal(context) or light_refusal(context.scene, _clip(context))
+    record = stored(context.scene, LIGHT_KEY) or {}
     if reason is None and pairs and not _has_pairs(context.scene):
         reason = "Click a shadow pair first: the light comes from the shadows"
+    if reason is None and environment and not record.get("environment"):
+        reason = BAKE_FIRST
     return _allowed(cls, reason)
 
 
@@ -906,7 +923,8 @@ class TRACKSOLVE_OT_click_reference(_LightClicks, bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return _light_poll(cls, context)
+        soft = _soft(context.scene.tracksolve)
+        return _light_poll(cls, context, pairs=not soft, environment=soft)
 
     def execute(self, context):
         s = context.scene.tracksolve
@@ -921,7 +939,27 @@ class TRACKSOLVE_OT_click_reference(_LightClicks, bpy.types.Operator):
                 pixels,
                 s.light_albedo,
                 s.light_ambient,
+                **_light_mode(s),
             ),
+        )
+
+
+class TRACKSOLVE_OT_set_light_mode(bpy.types.Operator):
+    """Light the scene in the chosen mode: soft from the environment, or from the shadow pairs"""
+
+    bl_idname = "tracksolve.set_light_mode"
+    bl_label = "Set Light Mode"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        soft = _soft(context.scene.tracksolve)
+        return _light_poll(cls, context, pairs=not soft, environment=soft)
+
+    def execute(self, context):
+        s = context.scene.tracksolve
+        return _light_run(
+            self, context, lambda: set_mode(context.scene, _clip(context), **_light_mode(s))
         )
 
 
@@ -956,13 +994,14 @@ class TRACKSOLVE_OT_bake_environment(bpy.types.Operator):
 
     def execute(self, context):
         path = environment_path(bpy.data.filepath)
+        mode = _light_mode(context.scene.tracksolve)
         return _light_run(
-            self, context, lambda: bake_environment(context.scene, _clip(context), path)
+            self, context, lambda: bake_environment(context.scene, _clip(context), path, **mode)
         )
 
 
 class TRACKSOLVE_OT_clear_light(bpy.types.Operator):
-    """Forget the shadow pairs, the penumbra and the reference, and go back to the fixed sun"""
+    """Forget the shadow pairs, the penumbra and the reference; a baked environment stays"""
 
     bl_idname = "tracksolve.clear_light"
     bl_label = "Clear Light"
@@ -970,11 +1009,16 @@ class TRACKSOLVE_OT_clear_light(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return _light_poll(cls, context)
+        reason = _solved_refusal(context) or light_refusal(context.scene, _clip(context))
+        if reason is None and not stored(context.scene, LIGHT_KEY):
+            reason = "There is no light to clear: the fixed sun lights the scene"
+        return _allowed(cls, reason)
 
     def execute(self, context):
         def step():
-            clear_pairs(context.scene, _clip(context))
+            report = clear_pairs(context.scene, _clip(context))
+            if report and report.get("environment"):
+                return ["Light cleared: the environment lights the scene"]
             return ["Light cleared: the fixed sun lights the scene"]
 
         return _run(self, context, step)
@@ -1268,6 +1312,28 @@ class TRACKSOLVE_settings(bpy.types.PropertyGroup):
         ],
         default="auto",
     )
+    light_mode: bpy.props.EnumProperty(
+        name="Mode",
+        description="Where the light comes from",
+        items=[
+            (
+                "soft",
+                "Soft",
+                "Soft room light from the baked environment, for a clip with no hard shadow",
+            ),
+            ("shadows", "Shadow Pairs", "A light fitted to clicked shadow pairs, for hard light"),
+        ],
+        default="soft",
+    )
+    light_soft_key: bpy.props.FloatProperty(
+        name="Soft Key",
+        description="The share of the reference's light that comes from a large soft key "
+        "where the environment is brightest. 0 lights from the environment alone",
+        default=SOFT_KEY,
+        min=0.0,
+        max=0.95,
+        precision=2,
+    )
     light_albedo: bpy.props.FloatProperty(
         name="Albedo",
         description="How much light the reference surface reflects: white paper is about 0.8",
@@ -1532,18 +1598,30 @@ class TRACKSOLVE_PT_light(_Section, bpy.types.Panel):
     def draw(self, context):
         layout = self.layout
         s = context.scene.tracksolve
-        layout.row().prop(s, "light_type", expand=True)
-        row = layout.row(align=True)
-        row.operator(TRACKSOLVE_OT_click_shadow_pair.bl_idname, icon="LIGHT_SUN")
-        row.operator(TRACKSOLVE_OT_fit_light.bl_idname, text="", icon="FILE_REFRESH")
-        layout.operator(TRACKSOLVE_OT_click_penumbra.bl_idname, icon="MOD_SMOOTH")
-        col = layout.column(align=True)
-        col.prop(s, "light_albedo")
-        col.prop(s, "light_ambient")
-        layout.operator(TRACKSOLVE_OT_click_reference.bl_idname, icon="EYEDROPPER")
-        row = layout.row(align=True)
-        row.operator(TRACKSOLVE_OT_bake_environment.bl_idname, icon="WORLD")
-        row.operator(TRACKSOLVE_OT_clear_light.bl_idname, text="", icon="X")
+        layout.row().prop(s, "light_mode", expand=True)
+        if _soft(s):
+            layout.operator(TRACKSOLVE_OT_bake_environment.bl_idname, icon="WORLD")
+            row = layout.row(align=True)
+            row.prop(s, "light_soft_key")
+            row.operator(TRACKSOLVE_OT_set_light_mode.bl_idname, text="", icon="FILE_REFRESH")
+            layout.prop(s, "light_albedo")
+            row = layout.row(align=True)
+            row.operator(TRACKSOLVE_OT_click_reference.bl_idname, icon="EYEDROPPER")
+            row.operator(TRACKSOLVE_OT_clear_light.bl_idname, text="", icon="X")
+        else:
+            layout.row().prop(s, "light_type", expand=True)
+            row = layout.row(align=True)
+            row.operator(TRACKSOLVE_OT_click_shadow_pair.bl_idname, icon="LIGHT_SUN")
+            row.operator(TRACKSOLVE_OT_fit_light.bl_idname, text="", icon="FILE_REFRESH")
+            layout.operator(TRACKSOLVE_OT_click_penumbra.bl_idname, icon="MOD_SMOOTH")
+            col = layout.column(align=True)
+            col.prop(s, "light_albedo")
+            col.prop(s, "light_ambient")
+            layout.operator(TRACKSOLVE_OT_click_reference.bl_idname, icon="EYEDROPPER")
+            row = layout.row(align=True)
+            row.operator(TRACKSOLVE_OT_bake_environment.bl_idname, icon="WORLD")
+            row.operator(TRACKSOLVE_OT_set_light_mode.bl_idname, text="", icon="FILE_REFRESH")
+            row.operator(TRACKSOLVE_OT_clear_light.bl_idname, text="", icon="X")
         if stored(context.scene, LIGHT_KEY):
             report = light_report(context.scene, _clip(context))
             lines = light_lines(report)
@@ -1625,6 +1703,7 @@ classes = (
     TRACKSOLVE_OT_click_penumbra,
     TRACKSOLVE_OT_click_reference,
     TRACKSOLVE_OT_fit_light,
+    TRACKSOLVE_OT_set_light_mode,
     TRACKSOLVE_OT_bake_environment,
     TRACKSOLVE_OT_clear_light,
     TRACKSOLVE_OT_pick_corners,

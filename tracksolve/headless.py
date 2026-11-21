@@ -161,13 +161,19 @@ def _light_steps(job, scene, clip):
     if job.get("penumbra"):
         frame, inner, outer = job["penumbra"]
         lights.set_penumbra(scene, clip, frame, *_bottom_left(clip, [inner, outer]))
+    mode = {"mode": job.get("mode"), "soft_key": job.get("soft_key")}
+    chosen = any(v is not None for v in mode.values())
     if job.get("environment"):
-        lights.bake_environment(scene, clip, job["environment"])
+        lights.bake_environment(scene, clip, job["environment"], **mode)
+        chosen = False
     if job.get("reference"):
         frame, *points = job["reference"]
         lights.set_reference(
-            scene, clip, frame, _bottom_left(clip, points), job["albedo"], job["ambient"]
+            scene, clip, frame, _bottom_left(clip, points), job["albedo"], job["ambient"], **mode
         )
+        chosen = False
+    if chosen:
+        lights.set_mode(scene, clip, **mode)
 
 
 def light(job):

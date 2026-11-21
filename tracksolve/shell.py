@@ -319,6 +319,18 @@ def _light(parser):
         action="store_true",
         help="bake the plate into BLEND-environment.exr and light the world with it",
     )
+    parser.add_argument(
+        "--mode",
+        choices=("soft", "shadows"),
+        help="soft: light from the environment alone, or with --soft-key; shadows: from the "
+        "shadow pairs (default: shadows with pairs, else soft)",
+    )
+    parser.add_argument(
+        "--soft-key",
+        type=float,
+        help="in soft mode, the share of the reference's light from a large soft key where the "
+        "environment is brightest (default 0)",
+    )
 
 
 def _light_error(args):
@@ -334,8 +346,11 @@ def _light_error(args):
         return "--reference takes a frame and 3 or more points"
     if not args["reference"] and (args["albedo"] is not None or args["ambient"] is not None):
         return "--albedo and --ambient go with --reference"
-    if not any(args[k] for k in ("pairs", "type", "penumbra", "reference", "environment")):
-        return "pass --pair, --type, --penumbra, --reference or --environment"
+    if args["mode"] == "shadows" and args["soft_key"] is not None:
+        return "--soft-key goes with --mode soft"
+    keys = ("pairs", "type", "penumbra", "reference", "environment", "mode")
+    if not any(args[k] for k in keys) and args["soft_key"] is None:
+        return "pass --pair, --type, --penumbra, --reference, --environment, --mode or --soft-key"
     for key, value in REFERENCE_DEFAULTS.items():
         if args[key] is None:
             args[key] = value
@@ -430,6 +445,7 @@ def job(name, blend, args, blender):
     files = {kind: folder / (blend.stem + ext) for kind, ext in STEPS[name][1:]}
     if args.get("environment") is True:
         files["environment"] = folder / f"{blend.stem}-environment.exr"
+        files["environment_preview"] = folder / f"{blend.stem}-environment.png"
     spec = {"command": name, **args}
     source = spec.get("source")
     if source and source["from"]:

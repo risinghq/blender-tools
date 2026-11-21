@@ -1,11 +1,19 @@
 """The key light and the world that light CG as the room lit the footage.
 
-Shadow pairs, a point on a real object and its shadow on the surface, fit
-a sun, a point or an area light. A penumbra's two edges set its size. A
-reference region on a white or grey surface sets the key's colour and
-strength and the world's colour, so a CG card of the same albedo renders
-to the plate's value there. The environment is the plate projected onto
-the proxy set and the holdouts, seen from above the surface.
+The light has two modes. In shadows mode, shadow pairs, a point on a real
+object and its shadow on the surface, fit a sun, a point or an area light,
+and a penumbra's two edges set its size. In soft mode, for a room under
+soft light with no hard shadow, the plate's environment lights the scene
+alone, or with a large soft key from where the environment is brightest.
+Soft mode is the default when no shadow pair is clicked.
+
+A reference region on a white or grey surface sets the level, so a CG
+card of the same albedo renders to the plate's value there: in shadows
+mode the key's colour and strength and the world's colour, in soft mode
+the strength of the environment's unseen part and of the soft key. The
+environment is the plate projected onto the proxy set and the holdouts,
+seen from above the surface, with what no frame saw filled in smoothly
+from the seen directions, the nearer ones weighing more.
 
 The step stores its clicks and what it fitted in the solve's space, so
 apply_light() rebuilds the key light and the world whenever the surface
@@ -25,10 +33,10 @@ from mathutils.geometry import convex_hull_2d
 
 from blender_tools import panorama
 from blender_tools import plate as plates
-from blender_tools.footage import SCENE_LINEAR, Frames, write_panorama
+from blender_tools.footage import SCENE_LINEAR, Frames, to_srgb, write_panorama
 from blender_tools.lens import sample
 from blender_tools.lens_maps import clip_lens, read_image, sequence_files
-from blender_tools.sheet import changed
+from blender_tools.sheet import changed, write_png
 
 from . import plane, rays, shadows
 from .scene import (
@@ -73,6 +81,14 @@ SUN_DISTANCE = 1.0
 NAME = "Key Light"
 WORLD = "Room"
 BLENDER_TYPES = {"sun": "SUN", "point": "POINT", "area": "AREA"}
+MODES = ("soft", "shadows")
+SOFT_KEY = 0.0
+SOFT_KEY_DEG = 40.0
+KEY_ELEVATION_DEG = 10.0
+SOFT_FROM = "no shadow pair: the clip shows no hard shadow to fit"
+BAKE_FIRST = "Bake the environment first: soft light comes from the plate's environment"
+PREVIEW_EDGE = (1.0, 0.0, 1.0)
+PREVIEW_KEY = (0.0, 1.0, 0.0)
 
 
 def _bottom_up(matrix):
@@ -369,6 +385,15 @@ def _key(scene, light):
     return obj
 
 
+def _no_key(scene):
+    """Remove the key light: soft mode without a soft key has none."""
+    for obj in tagged(LIGHT):
+        data = obj.data
+        bpy.data.objects.remove(obj)
+        if data.users == 0:
+            bpy.data.lights.remove(data)
+
+
 def _environment_image(scene, record):
     environment = (record or {}).get("environment")
     if not environment:
@@ -381,13 +406,16 @@ def _environment_image(scene, record):
         return None
     image = tag(bpy.data.images.load(str(path)), LIGHT)
     image.colorspace_settings.name = SCENE_LINEAR
+    image.alpha_mode = "CHANNEL_PACKED"
     environment["image"] = image.name
     return image
 
 
-def _world(scene, tint, image=None, turn=None):
+def _world(scene, tint, image=None, turn=None, fill=None):
     """The world: tint, or the environment image times tint, at strength 1.
-    turn, a 3x3 rotation, turns the scene's directions to the image's."""
+    turn, a 3x3 rotation, turns the scene's directions to the image's. With
+    fill, the directions the image's alpha marks unseen take fill instead
+    of tint."""
     world = scene.world
     if world is None or world.get("tracksolve_role") != LIGHT:
         world = tag(bpy.data.worlds.new(WORLD), LIGHT)
@@ -420,7 +448,62 @@ def _world(scene, tint, image=None, turn=None):
     links.new(mix.outputs["Result"], background.inputs["Color"])
     for i, node in enumerate((coordinates, mapping, texture, mix, background, out)):
         node.location = (220 * i, 0)
+    if fill is not None:
+        seen = nodes.new("ShaderNodeMix")
+        seen.data_type = "RGBA"
+        seen.inputs["A"].default_value = (*fill, 1.0)
+        seen.inputs["B"].default_value = colour
+        links.new(_seen_mask(nodes, links, mapping.outputs["Vector"], image), seen.inputs["Factor"])
+        links.new(seen.outputs["Result"], mix.inputs["B"])
+        seen.location = (660, -240)
     return world
+
+
+def _seen_mask(nodes, links, vector, image):
+    """The image's alpha in the direction vector: the Environment Texture
+    has no alpha output, so an Image Texture reads it at the panorama's
+    u = 0.5 - atan2(y, x) / 2 pi, v = 0.5 + asin(z) / pi."""
+    unit = nodes.new("ShaderNodeVectorMath")
+    unit.operation = "NORMALIZE"
+    parts = nodes.new("ShaderNodeSeparateXYZ")
+    azimuth = nodes.new("ShaderNodeMath")
+    azimuth.operation = "ARCTAN2"
+    across = nodes.new("ShaderNodeMath")
+    across.operation = "MULTIPLY_ADD"
+    across.inputs[1].default_value = -1 / (2 * np.pi)
+    across.inputs[2].default_value = 0.5
+    elevation = nodes.new("ShaderNodeMath")
+    elevation.operation = "ARCSINE"
+    up = nodes.new("ShaderNodeMath")
+    up.operation = "MULTIPLY_ADD"
+    up.inputs[1].default_value = 1 / np.pi
+    up.inputs[2].default_value = 0.5
+    uv = nodes.new("ShaderNodeCombineXYZ")
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.image = image
+    texture.interpolation = "Linear"
+    links.new(vector, unit.inputs[0])
+    links.new(unit.outputs["Vector"], parts.inputs["Vector"])
+    links.new(parts.outputs["Y"], azimuth.inputs[0])
+    links.new(parts.outputs["X"], azimuth.inputs[1])
+    links.new(azimuth.outputs["Value"], across.inputs[0])
+    links.new(parts.outputs["Z"], elevation.inputs[0])
+    links.new(elevation.outputs["Value"], up.inputs[0])
+    links.new(across.outputs["Value"], uv.inputs["X"])
+    links.new(up.outputs["Value"], uv.inputs["Y"])
+    links.new(uv.outputs["Vector"], texture.inputs["Vector"])
+    for i, node in enumerate((unit, parts, azimuth, across, elevation, up, uv, texture)):
+        node.location = (220 * i, -480)
+    return texture.outputs["Alpha"]
+
+
+def _catchers_seen(world_is_image):
+    """Under the environment, rays from CG pass through the surface and the
+    proxies to the plate projected onto them, so CG takes the real
+    surface's colour, not the catchers' grey. They still catch shadows."""
+    for obj in tagged(SURFACE) + tagged(PROXY):
+        for ray in ("visible_diffuse", "visible_glossy", "visible_transmission"):
+            setattr(obj, ray, not world_is_image)
 
 
 def _world_turn(scene, record):
@@ -428,14 +511,62 @@ def _world_turn(scene, record):
     return baked @ _turn(scene).T
 
 
+def light_mode(record):
+    """soft or shadows: the mode chosen, else shadows when there are shadow
+    pairs and soft without."""
+    record = record or {}
+    return record.get("mode") or ("shadows" if record.get("pairs") else "soft")
+
+
+def _mode_from(record):
+    if record.get("mode"):
+        return "chosen"
+    return "shadow pairs" if record.get("pairs") else SOFT_FROM
+
+
+def _key_direction(scene, record):
+    """The soft key's direction toward the light, in the scene."""
+    return _turn(scene) @ np.asarray(record["environment"]["key_solve"], float)
+
+
+def _soft_key(scene, record, colour=None, strength=None):
+    """The soft key in the scene: a sun SOFT_KEY_DEG across from where the
+    environment is brightest."""
+    soft = record.get("soft") or {}
+    direction = _key_direction(scene, record)
+    m = np.eye(4)
+    m[:3, :3] = _facing(direction)
+    m[:3, 3] = _environment_centre(scene) + direction * SUN_DISTANCE * scale_factor(scene)
+    return {
+        "kind": "sun",
+        "matrix": m,
+        "size": np.radians(SOFT_KEY_DEG),
+        "colour": colour if colour is not None else soft["colour"],
+        "strength": strength if strength is not None else soft["strength"],
+    }
+
+
+def _soft_light(scene, record, image):
+    soft = record["soft"]
+    if soft["key"] > 0:
+        _key(scene, _soft_key(scene, record))
+    else:
+        _no_key(scene)
+    _world(scene, soft["seen"], image, _world_turn(scene, record), soft["fill"])
+
+
 def apply_light(scene, clip):
     """Make the key light and the world from what the light step stored,
     or the fixed sun and the grey world without it."""
-    record = stored(scene, LIGHT_KEY)
-    fitted = (record or {}).get("fitted")
+    record = stored(scene, LIGHT_KEY) or {}
+    image = _environment_image(scene, record)
+    _catchers_seen(image is not None)
+    if light_mode(record) == "soft" and record.get("soft") and image is not None:
+        _soft_light(scene, record, image)
+        return
+    fitted = record.get("fitted")
     light = _scene_light(scene, record) if fitted else _default_light(scene, clip)
     _key(scene, light)
-    image = _environment_image(scene, record)
     if fitted and "world" in fitted:
         tint = fitted["world"]
     elif image is not None:
@@ -710,15 +841,129 @@ def _calibrate(scene, clip, record):
     return {**record, "fitted": fitted, "reference": {**reference, "result": result}}
 
 
+def _soft_plate(record, share):
+    """The soft light without a reference: the environment as the plate
+    gave it, and a soft key that adds share of the light an upward face
+    takes."""
+    environment = record["environment"]
+    soft = {"key": share, "seen": [1.0, 1.0, 1.0], "fill": [1.0, 1.0, 1.0], "from": "plate"}
+    if share > 0:
+        irradiance = np.add(environment["irradiance"]["seen"], environment["irradiance"]["fill"])
+        colour = np.asarray(environment["key_colour"], float)
+        colour = colour / colour.max()
+        lift = max(float(environment["key_solve"][2]), np.sin(np.radians(KEY_ELEVATION_DEG)))
+        level = float(irradiance @ panorama.LUMINANCE) / float(colour @ panorama.LUMINANCE)
+        soft["colour"] = colour.tolist()
+        soft["strength"] = share / (1 - share) * level / lift
+    return soft
+
+
+def _calibrate_soft(scene, clip, record, soft):
+    """soft with the strength of the environment's seen and unseen parts and
+    of the soft key that make a card of the reference's albedo render to
+    the plate's colour. The seen part keeps the plate's level and the unseen
+    part, filled from the seen, makes up the rest when that takes it
+    at least as bright as the fill; else both scale alike."""
+    reference = record["reference"]
+    frame = reference["frame"]
+    ring, points = _reference_region(scene, clip, frame, reference["pixels"])
+    plate = _plate_colour(scene, clip, frame, points)
+    target = plate["colour"]
+    if (target <= 0).any():
+        raise ValueError("the reference region is black in the plate: click a lit white or grey")
+    share = soft["key"]
+    dropped = [o for o in tagged(DROPPED) if not o.hide_render]
+    card = _card(scene, ring, reference["albedo"])
+    image = _environment_image(scene, record)
+    turn = _world_turn(scene, record)
+    path = _render_folder() / f".tracksolve-card-{abs(hash(bpy.data.filepath))}.exr"
+    frame_was = scene.frame_current
+    black, white = (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)
+    try:
+        for obj in dropped:
+            obj.hide_render = True
+        _no_key(scene)
+        _world(scene, white, image, turn, black)
+        seen = _card_render(scene, points, plate["render_frame"], path)
+        _world(scene, black, image, turn, white)
+        unseen = _card_render(scene, points, plate["render_frame"], path)
+        if (seen + unseen <= 1e-9).any():
+            raise ValueError("the environment does not reach the reference region")
+        lit = np.zeros(3)
+        if share > 0:
+            _key(scene, _soft_key(scene, record, [1.0, 1.0, 1.0], 1.0))
+            _world(scene, black)
+            lit = _card_render(scene, points, plate["render_frame"], path)
+            if (lit <= 1e-6).any():
+                raise ValueError(
+                    "the soft key does not reach the reference region: it lies in a shadow"
+                )
+        wanted = (1 - share) * target
+        uniform = wanted / (seen + unseen)
+        reached = unseen > 1e-9
+        fill = np.where(reached, (wanted - seen) / np.where(reached, unseen, 1.0), 0.0)
+        lifted = reached & (fill >= 1)
+        level = np.where(lifted, 1.0, uniform)
+        fill = np.where(lifted, fill, uniform)
+        if share > 0:
+            scaled = share * target / lit
+            strength = float(scaled.max())
+            soft.update({"colour": (scaled / strength).tolist(), "strength": strength})
+        soft.update({"seen": level.tolist(), "fill": fill.tolist(), "from": "reference"})
+        _soft_light(scene, {**record, "soft": soft}, image)
+        rendered = _card_render(scene, points, plate["render_frame"], path)
+    finally:
+        for obj in dropped:
+            obj.hide_render = False
+        mesh, mat = card.data, card.data.materials[0]
+        bpy.data.objects.remove(card)
+        bpy.data.meshes.remove(mesh)
+        bpy.data.materials.remove(mat)
+        scene.frame_set(frame_was)
+    result = {
+        "frames": plate["frames"],
+        "render_frame": plate["render_frame"],
+        "colour_space": plate["colour_space"],
+        "colour_space_from": plate["colour_space_from"],
+        "points": len(points),
+        "sampled": target.tolist(),
+        "frame_spread": plate["frame_spread"].tolist(),
+        "key_only": (share * target if share > 0 else np.zeros(3)).tolist(),
+        "seen_only": (seen * level).tolist(),
+        "rendered": rendered.tolist(),
+    }
+    return {**record, "soft": soft, "reference": {**reference, "result": result}}
+
+
+def _soft_record(scene, clip, record):
+    """record with its soft light: from the reference when it has one, else
+    from the plate."""
+    if not record.get("environment") or _environment_image(scene, record) is None:
+        raise ValueError(BAKE_FIRST)
+    share = record.get("soft_key", SOFT_KEY)
+    if share > 0 and record["environment"].get("key_solve") is None:
+        raise ValueError(
+            "the environment has no bright area above the horizon that frames saw: "
+            "a soft key has nowhere to come from, so set its share to 0"
+        )
+    soft = _soft_plate(record, share)
+    if record.get("reference"):
+        return _calibrate_soft(scene, clip, record, soft)
+    return {**record, "soft": soft}
+
+
 def _finish(scene, clip, record):
     """Fit record's light, calibrate it on its reference when it has one,
     and store and apply it. Leaves the scene as it was when a step
     refuses."""
     before = stored(scene, LIGHT_KEY)
     try:
-        record = _light_record(scene, clip, record)
-        if record.get("reference"):
-            record = _calibrate(scene, clip, record)
+        if light_mode(record) == "soft":
+            record = _soft_record(scene, clip, record)
+        else:
+            record = _light_record(scene, clip, record)
+            if record.get("reference"):
+                record = _calibrate(scene, clip, record)
     except ValueError:
         store(scene, LIGHT_KEY, before)
         if before is not None or tagged(LIGHT):
@@ -768,6 +1013,7 @@ def set_pairs(scene, clip, pairs, kind=None):
         )
     record = _record(scene)
     record.update({"pairs": rows, "type": kind})
+    record.pop("mode", None)
     return _finish(scene, clip, record)
 
 
@@ -792,11 +1038,14 @@ def set_kind(scene, clip, kind):
 
 
 def clear_pairs(scene, clip):
-    """Forget the pairs, the penumbra and the reference, and go back to the
-    fixed sun. Keeps the environment."""
+    """Forget the pairs, the penumbra, the reference and the mode, and go
+    back to the fixed sun, or to soft light from the environment when one
+    is baked. Keeps the environment."""
     record = _record(scene)
-    for key in ("pairs", "type", "fitted", "penumbra", "reference"):
+    for key in ("pairs", "type", "fitted", "penumbra", "reference", "mode", "soft", "soft_key"):
         record.pop(key, None)
+    if _environment_image(scene, record) is not None:
+        record = _soft_record(scene, clip, record)
     store(scene, LIGHT_KEY, record if record else None)
     apply_light(scene, clip)
     return light_report(scene, clip)
@@ -808,6 +1057,7 @@ def set_penumbra(scene, clip, frame, inner, outer):
     _check(scene, clip, frame)
     record = _record(scene)
     _needs_pairs(record)
+    record.pop("mode", None)
     points = _on_surface(scene, clip, frame, [inner, outer])
     if np.linalg.norm(points[1] - points[0]) <= 1e-12:
         raise ValueError("the penumbra's inner and outer edge are the same point")
@@ -819,17 +1069,51 @@ def set_penumbra(scene, clip, frame, inner, outer):
     return _finish(scene, clip, record)
 
 
-def set_reference(scene, clip, frame, pixels, albedo=ALBEDO, ambient=AMBIENT_SHARE):
-    """Set the key's colour and strength and the world's colour from a
-    region clicked around on frame, origin bottom left, on a surface of
-    albedo: ambient of the card's light comes from the world."""
+def _choose(record, mode=None, soft_key=None):
+    """record with mode and the soft key's share set, when given. A soft
+    key's share alone chooses soft mode."""
+    if mode is not None and mode not in MODES:
+        raise ValueError(f"the light's mode is soft or shadows, not {mode}")
+    if soft_key is not None:
+        if mode == "shadows":
+            raise ValueError("a soft key is for soft mode")
+        if not 0 <= soft_key < 1:
+            raise ValueError(f"the soft key's share is from 0 to below 1, not {soft_key:g}")
+        record["soft_key"] = float(soft_key)
+        mode = "soft"
+    if mode == "shadows":
+        _needs_pairs(record)
+    if mode is not None:
+        record["mode"] = mode
+    return record
+
+
+def set_mode(scene, clip, mode, soft_key=None):
+    """Light the scene in mode: soft, from the environment and a soft key
+    that gives soft_key of the reference's light, or shadows, from the
+    stored shadow pairs."""
+    reason = light_refusal(scene, clip)
+    if reason:
+        raise ValueError(reason)
+    return _finish(scene, clip, _choose(_record(scene), mode, soft_key))
+
+
+def set_reference(
+    scene, clip, frame, pixels, albedo=ALBEDO, ambient=AMBIENT_SHARE, mode=None, soft_key=None
+):
+    """Set the light's level from a region clicked around on frame, origin
+    bottom left, on a surface of albedo. In shadows mode it sets the key's
+    colour and strength and the world's colour, and ambient of the card's
+    light comes from the world. In soft mode it sets the strength of the
+    environment and of the soft key, and ambient does not count."""
     _check(scene, clip, frame)
     if not 0 < albedo <= 1:
         raise ValueError(f"the albedo is above 0 and at most 1, not {albedo:g}")
     if not 0 <= ambient < 1:
         raise ValueError(f"the ambient share is from 0 to below 1, not {ambient:g}")
-    record = _record(scene)
-    _needs_pairs(record)
+    record = _choose(_record(scene), mode, soft_key)
+    if light_mode(record) == "shadows":
+        _needs_pairs(record)
     _reference_region(scene, clip, frame, pixels)
     record["reference"] = {
         "frame": int(frame),
@@ -892,42 +1176,47 @@ def _bake(scene, clip):
         raise ValueError("no frame sees any of the room around the surface")
     rgb = np.zeros_like(total)
     rgb[seen] = total[seen] / count[seen, None]
-    weights = panorama.solid_angles(width, height).ravel()
-    mean = (rgb[seen] * weights[seen, None]).sum(axis=0) / weights[seen].sum()
-    rgb[~seen] = mean
-    return rgb.reshape(height, width, 3), float(weights[seen].sum() / weights.sum()), frames, centre
+    seen = seen.reshape(height, width)
+    rgb = panorama.fill(rgb.reshape(height, width, 3), seen)
+    weights = panorama.solid_angles(width, height)
+    return rgb, seen, float(weights[seen].sum() / weights.sum()), frames, centre
 
 
-def bake_environment(scene, clip, path):
-    """Bake the environment to path, an EXR, and make it the world, tinted
-    by the reference when there is one."""
+def bake_environment(scene, clip, path, mode=None, soft_key=None):
+    """Bake the environment to path, an EXR whose alpha marks what frames
+    saw, and make it the world: soft light, or the world beside the shadow
+    pairs' light."""
     reason = light_refusal(scene, clip)
     if reason:
         raise ValueError(reason)
     if clip.source != "SEQUENCE":
         raise ValueError("the clip is a movie: make a plate of it with bin/ingest and track that")
-    record = _record(scene)
-    rgb, seen, frames, centre = _bake(scene, clip)
+    record = _choose(_record(scene), mode, soft_key)
+    rgb, seen, share, frames, centre = _bake(scene, clip)
     path = Path(path)
     staged = path.with_name(f".{path.stem}-baking{path.suffix}")
-    image = tag(write_panorama(staged, rgb), LIGHT)
+    image = tag(write_panorama(staged, rgb, seen), LIGHT)
+    turn = _turn(scene)
+    key = panorama.brightest(rgb, seen, np.radians(SOFT_KEY_DEG), np.radians(KEY_ELEVATION_DEG))
     record["environment"] = {
         "file": str(path),
         "staged": str(staged),
         "image": image.name,
         "size": list(PANORAMA),
         "frames": frames,
-        "seen": seen,
+        "seen": share,
         "centre_solve": _to_solve(scene, [centre])[0].tolist(),
-        "turn": _turn(scene).tolist(),
+        "turn": turn.tolist(),
         "mean": rgb.reshape(-1, 3).mean(axis=0).tolist(),
+        "key_solve": None if key is None else (turn.T @ key[0]).tolist(),
+        "key_colour": None if key is None else key[1].tolist(),
+        "irradiance": {
+            "seen": panorama.irradiance(rgb * seen[..., None], (0, 0, 1)).tolist(),
+            "fill": panorama.irradiance(rgb * ~seen[..., None], (0, 0, 1)).tolist(),
+        },
     }
     try:
-        if record.get("pairs"):
-            return _finish(scene, clip, record)
-        store(scene, LIGHT_KEY, record)
-        apply_light(scene, clip)
-        return light_report(scene, clip)
+        return _finish(scene, clip, record)
     except ValueError:
         drop_environment(scene)
         raise
@@ -962,15 +1251,58 @@ def keep_environment(scene):
     store(scene, LIGHT_KEY, record)
 
 
+def preview_path(environment_file):
+    return Path(environment_file).with_suffix(".png")
+
+
+def _world_tints(record):
+    """The tint of the environment's seen and of its unseen directions."""
+    if light_mode(record) == "soft" and record.get("soft"):
+        return np.asarray(record["soft"]["seen"]), np.asarray(record["soft"]["fill"])
+    tint = np.asarray((record.get("fitted") or {}).get("world", (1.0, 1.0, 1.0)))
+    return tint, tint
+
+
+def write_preview(scene):
+    """Write the world as it lights the scene beside the environment, as a
+    PNG: the seen directions outlined and the brightest one, where a soft
+    key comes from, crossed."""
+    record = stored(scene, LIGHT_KEY) or {}
+    environment = record.get("environment")
+    if not environment or not Path(environment["file"]).is_file():
+        return None
+    pixels, image = read_image(environment["file"])
+    bpy.data.images.remove(image)
+    seen = pixels[..., 3] > 0.5
+    seen_tint, fill_tint = _world_tints(record)
+    shown = to_srgb(pixels[..., :3] * np.where(seen[..., None], seen_tint, fill_tint))
+    edge = (seen != np.roll(seen, 1, axis=1)) | (seen != np.roll(seen, 1, axis=0))
+    edge[0] = False
+    shown[edge] = PREVIEW_EDGE
+    if environment.get("key_solve"):
+        height, width = seen.shape
+        toward = np.asarray(environment["turn"]) @ np.asarray(environment["key_solve"])
+        column, row = (int(v[0]) for v in panorama.pixel(toward, width, height))
+        for step in range(-6, 7):
+            shown[np.clip(row + step, 0, height - 1), column] = PREVIEW_KEY
+            shown[row, (column + step) % width] = PREVIEW_KEY
+    rgba = np.concatenate([shown, np.ones((*seen.shape, 1))], axis=-1).astype(np.float32)
+    path = preview_path(environment["file"])
+    write_png([[rgba]], path)
+    return path
+
+
 def light_step(scene, clip, step):
-    """Run step, keep the environment it baked, and return the light's
-    report. When step refuses, delete what it baked and raise."""
+    """Run step, keep the environment it baked, write the environment's
+    preview, and return the light's report. When step refuses, delete what
+    it baked and raise."""
     try:
         step()
     except ValueError:
         drop_environment(scene)
         raise
     keep_environment(scene)
+    write_preview(scene)
     return light_report(scene, clip)
 
 
@@ -1028,8 +1360,12 @@ def light_report(scene, clip):
     if not record:
         return None
     units = "metres" if stored(scene, SCALE_KEY) else "solve units"
-    report = {"units": units, "fitted": False}
-    fitted = record.get("fitted")
+    mode = light_mode(record)
+    report = {"units": units, "fitted": False, "mode": mode, "mode_from": _mode_from(record)}
+    fitted = record.get("fitted") if mode == "shadows" else None
+    soft = record.get("soft") if mode == "soft" else None
+    if soft:
+        report["soft"] = _soft_report(scene, record, soft)
     if fitted:
         light = _scene_light(scene, record)
         report.update(
@@ -1112,5 +1448,41 @@ def light_report(scene, clip):
             "seen_pct": round(100 * environment["seen"], 2),
             "centre": _rounded(_to_scene(scene, [environment["centre_solve"]])[0]),
             "mean": _rounded(environment["mean"]),
+            "preview": str(preview_path(environment["file"])),
         }
+        if "irradiance" in environment:
+            report["environment"]["irradiance"] = {
+                part: _rounded(values) for part, values in environment["irradiance"].items()
+            }
+        if environment.get("key_solve"):
+            elevation, azimuth = _degrees(_key_direction(scene, record))
+            report["environment"]["brightest"] = {
+                "elevation_deg": elevation,
+                "azimuth_deg": azimuth,
+                "colour": _rounded(environment["key_colour"]),
+            }
     return report
+
+
+def _soft_report(scene, record, soft):
+    """The soft light: the strength of the environment's seen and unseen
+    parts, and the soft key."""
+    out = {
+        "key_share": soft["key"],
+        "seen": _rounded(soft["seen"]),
+        "fill": _rounded(soft["fill"]),
+        "from": soft["from"],
+    }
+    if soft["key"] > 0:
+        direction = _key_direction(scene, record)
+        elevation, azimuth = _degrees(direction)
+        out["key"] = {
+            "direction": _rounded(direction),
+            "elevation_deg": elevation,
+            "azimuth_deg": azimuth,
+            "angle_deg": SOFT_KEY_DEG,
+            "colour": _rounded(soft["colour"]),
+            "strength": round(float(soft["strength"]), 6),
+            "strength_unit": "W/m2",
+        }
+    return out

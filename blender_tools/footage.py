@@ -61,15 +61,30 @@ class Frames:
         return pixels
 
 
-def write_panorama(path, rgb):
-    """Write rgb, (height, width, 3) scene-linear rows from the bottom, as
-    a 32-bit float EXR, and return it loaded as a scene-linear image."""
+def to_srgb(linear):
+    """Scene-linear values as the 8-bit sRGB values, over 255, whose
+    Blender conversion lands nearest them."""
+    table = _srgb_table()
+    linear = np.asarray(linear, np.float32)
+    upper = np.clip(np.searchsorted(table, linear), 0, 255)
+    lower = np.clip(upper - 1, 0, 255)
+    nearer = np.where(np.abs(table[lower] - linear) <= np.abs(table[upper] - linear), lower, upper)
+    return nearer / 255.0
+
+
+def write_panorama(path, rgb, alpha=None):
+    """Write rgb, (height, width, 3) scene-linear rows from the bottom, and
+    alpha, 1 without it, as a 32-bit float EXR, and return it loaded as a
+    scene-linear image whose alpha is a channel of its own."""
     height, width = rgb.shape[:2]
     rgba = np.ones((height, width, 4), np.float32)
     rgba[..., :3] = rgb
+    if alpha is not None:
+        rgba[..., 3] = alpha
     write_image(path, rgba)
     for old in [i for i in bpy.data.images if bpy.path.abspath(i.filepath) == str(path)]:
         bpy.data.images.remove(old)
     image = bpy.data.images.load(str(path))
     image.colorspace_settings.name = SCENE_LINEAR
+    image.alpha_mode = "CHANNEL_PACKED"
     return image

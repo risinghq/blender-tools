@@ -204,6 +204,22 @@ def light_lines(light):
     environment."""
     unit = _unit(light)
     lines = []
+    soft = light.get("soft")
+    if soft:
+        lines.append(
+            f"Soft light ({light['mode_from']}): seen environment times {_rgb(soft['seen'])}, "
+            f"unseen times {_rgb(soft['fill'])}, set from the {soft['from']}"
+        )
+        key = soft.get("key")
+        if key:
+            lines.append(
+                f"Soft key {key['angle_deg']:g} deg across, {soft['key_share']:.0%} of the light, "
+                f"from elevation {key['elevation_deg']:.1f} deg, azimuth "
+                f"{key['azimuth_deg']:.1f} deg, strength {_n(key['strength'])} "
+                f"{key['strength_unit']}, colour {_rgb(key['colour'])}"
+            )
+        else:
+            lines.append("No key light: the environment lights the scene alone")
     if light["fitted"]:
         if light["chosen"]:
             how = "chosen"
@@ -241,4 +257,5 @@ def light_lines(light):
             f"Environment from {len(environment['frames'])} frames, "
             f"{environment['seen_pct']:.0f}% seen: {environment['path']}"
         )
+        lines.append(f"Environment preview: {environment['preview']}")
     return lines

@@ -9,22 +9,29 @@ from gpu_extras.batch import batch_for_shader
 from blender_tools import plate as plates
 
 from .tracksolve import track_clip
+from .tracksolve.densify import densify, densify_refusal
 from .tracksolve.drop import drop_cubes, drop_refusal
 from .tracksolve.insert import compositor, insert_refusal, load_insert
+from .tracksolve.lengths import PRESETS
 from .tracksolve.pipeline import REPORT_KEY
 from .tracksolve.planar import DEFAULT_NAME, inserts, planar_refusal, planar_track
 from .tracksolve.planar import stored as planar_stored
 from .tracksolve.scene import DROP_KEY, FOUND_KEY, SCALE_KEY, SURFACE_KEY, stored
 from .tracksolve.summary import (
+    densify_lines,
     drop_lines,
     found_lines,
     planar_lines,
+    plane_line,
     scale_lines,
     surface_lines,
 )
 from .tracksolve.surface import (
+    clicked_refusal,
+    clicked_scale,
     find_refusal,
     find_surface,
+    pick_surface,
     scale_refusal,
     selected_tracks,
     set_scale,
@@ -32,6 +39,8 @@ from .tracksolve.surface import (
     surface_refusal,
     units,
 )
+
+CUSTOM = "custom"
 
 VERDICT_ICONS = {"good": "CHECKMARK", "usable": "INFO", "failed": "ERROR"}
 CORNER_COLOUR = (1.0, 0.75, 0.1, 1.0)
@@ -140,7 +149,7 @@ class TRACKSOLVE_OT_open_plate(bpy.types.Operator):
 
 
 class TRACKSOLVE_OT_find_surface(bpy.types.Operator):
-    """Select the tracks on the plane with the most solved points, to check before Set Surface"""
+    """Rank the planes in the solve and select the largest floor's tracks, to check them"""
 
     bl_idname = "tracksolve.find_surface"
     bl_label = "Find Surface"
@@ -154,6 +163,48 @@ class TRACKSOLVE_OT_find_surface(bpy.types.Operator):
         def step():
             find_surface(context.scene, _clip(context))
             return found_lines(stored(context.scene, FOUND_KEY))
+
+        return _run(self, context, step)
+
+
+class TRACKSOLVE_OT_pick_surface(bpy.types.Operator):
+    """Select the tracks of this plane, to check before Set Surface"""
+
+    bl_idname = "tracksolve.pick_surface"
+    bl_label = "Pick Plane"
+    bl_options = {"REGISTER", "UNDO"}
+
+    index: bpy.props.IntProperty(min=0, options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return _allowed(cls, _solved_refusal(context))
+
+    def execute(self, context):
+        def step():
+            pick_surface(context.scene, _clip(context), self.index)
+            return found_lines(stored(context.scene, FOUND_KEY))
+
+        return _run(self, context, step)
+
+
+class TRACKSOLVE_OT_densify(bpy.types.Operator):
+    """Track more features inside the surface's outline and add those that lie on its plane"""
+
+    bl_idname = "tracksolve.densify"
+    bl_label = "Densify"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return _allowed(
+            cls, _solved_refusal(context) or densify_refusal(context.scene, _clip(context))
+        )
+
+    def execute(self, context):
+        def step():
+            result, _ = densify(context.scene, _clip(context), log=lambda line: None)
+            return [densify_lines(result)]
 
         return _run(self, context, step)
 
@@ -205,6 +256,115 @@ class TRACKSOLVE_OT_set_scale(bpy.types.Operator):
             self,
             context,
             lambda: scale_lines(set_scale(context.scene, clip, selected_tracks(clip), length)),
+        )
+
+
+class TRACKSOLVE_point(bpy.types.PropertyGroup):
+    co: bpy.props.FloatVectorProperty(size=2)
+
+
+def _preset(settings):
+    return None if settings.scale_preset == CUSTOM else settings.scale_preset
+
+
+def _sheet_check(settings):
+    preset = _preset(settings)
+    return settings.sheet_check and preset is not None and PRESETS[preset][2] is not None
+
+
+class TRACKSOLVE_OT_click_scale(bpy.types.Operator):
+    """Click 2 points on the surface in the footage; the scene is scaled so they are Length apart"""
+
+    bl_idname = "tracksolve.click_scale"
+    bl_label = "Click 2 Points"
+    bl_options = {"REGISTER", "UNDO"}
+
+    frame: bpy.props.IntProperty(
+        name="Frame", description="The clip frame the points are on", options={"SKIP_SAVE"}
+    )
+    points: bpy.props.CollectionProperty(
+        type=TRACKSOLVE_point,
+        name="Points",
+        description="The 2 points, then the sheet's other 2 corners, in pixels from the "
+        "bottom left",
+        options={"SKIP_SAVE"},
+    )
+
+    @classmethod
+    def poll(cls, context):
+        reason = _solved_refusal(context)
+        if reason is None:
+            length = context.scene.tracksolve.scale_length
+            reason = clicked_refusal(context.scene, _clip(context), length)
+        return _allowed(cls, reason)
+
+    def invoke(self, context, event):
+        self.area = context.area
+        self.region = next(r for r in self.area.regions if r.type == "WINDOW")
+        self.space = context.space_data
+        self.pivot = self.space.pivot_point
+        self.space.pivot_point = "CURSOR"
+        self.needed = 4 if _sheet_check(context.scene.tracksolve) else 2
+        self.points.clear()
+        context.window_manager.modal_handler_add(self)
+        self._prompt()
+        return {"RUNNING_MODAL"}
+
+    def _prompt(self):
+        what = "point" if len(self.points) < 2 else "other sheet corner"
+        self.area.header_text_set(
+            f"Scale: click {what} {len(self.points) + 1} of {self.needed} "
+            "on the surface. Esc cancels"
+        )
+
+    def _over_footage(self, event):
+        r = self.region
+        return r.x <= event.mouse_x < r.x + r.width and r.y <= event.mouse_y < r.y + r.height
+
+    def _clicked(self, context):
+        with context.temp_override(area=self.area, region=self.region):
+            bpy.ops.clip.cursor_set("INVOKE_DEFAULT")
+        x, y = self.space.cursor_location
+        width, height = self.space.clip.size
+        frame = self.space.clip_user.frame_current
+        if not self.points or frame != self.frame:
+            self.frame = frame
+            self.points.clear()
+        self.points.add().co = (x * width, y * height)
+
+    def _end(self, context, result):
+        self.space.pivot_point = self.pivot
+        self.area.header_text_set(None)
+        return result
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+            return self._end(context, {"CANCELLED"})
+        if event.type != "LEFTMOUSE" or event.value != "PRESS" or not self._over_footage(event):
+            return {"PASS_THROUGH"}
+        self._clicked(context)
+        if len(self.points) < self.needed:
+            self._prompt()
+            return {"RUNNING_MODAL"}
+        return self._end(context, self.execute(context))
+
+    def execute(self, context):
+        s = context.scene.tracksolve
+        pixels = [tuple(p.co) for p in self.points]
+        return _run(
+            self,
+            context,
+            lambda: scale_lines(
+                clicked_scale(
+                    context.scene,
+                    _clip(context),
+                    self.frame,
+                    pixels[:2],
+                    s.scale_length,
+                    _preset(s),
+                    pixels[2:],
+                )
+            ),
         )
 
 
@@ -352,13 +512,44 @@ class TRACKSOLVE_OT_planar_track(bpy.types.Operator):
         return _run(self, context, step)
 
 
+def _off_preset(settings):
+    preset = _preset(settings)
+    return preset is not None and abs(settings.scale_length - PRESETS[preset][1]) > 1e-6
+
+
+def _preset_changed(settings, context):
+    if _off_preset(settings):
+        settings.scale_length = PRESETS[settings.scale_preset][1]
+
+
+def _length_changed(settings, context):
+    if _off_preset(settings):
+        settings.scale_preset = CUSTOM
+
+
 class TRACKSOLVE_settings(bpy.types.PropertyGroup):
+    scale_preset: bpy.props.EnumProperty(
+        name="Known Length",
+        description="A length to scale by: a sheet's or a card's side, or a custom length",
+        items=[(CUSTOM, "Custom", "Type the length")]
+        + [(key, label, f"{length} m") for key, (label, length, _) in PRESETS.items()],
+        default=CUSTOM,
+        update=_preset_changed,
+    )
     scale_length: bpy.props.FloatProperty(
         name="Length",
-        description="The real distance between the 2 selected tracks, in metres",
+        description="The real distance between the 2 selected tracks or the 2 clicked points, "
+        "in metres",
         default=1.0,
         min=0.0,
         precision=4,
+        update=_length_changed,
+    )
+    sheet_check: bpy.props.BoolProperty(
+        name="Sheet Check",
+        description="After the 2 points, click the sheet's other 2 corners to measure its sides "
+        "against the preset's sheet",
+        default=False,
     )
     drop_count: bpy.props.IntProperty(
         name="Count", description="How many cubes to drop", default=12, min=1, max=200
@@ -522,12 +713,24 @@ class TRACKSOLVE_PT_surface(_Section, bpy.types.Panel):
         row = layout.row(align=True)
         row.operator(TRACKSOLVE_OT_find_surface.bl_idname, icon="VIEWZOOM")
         row.operator(TRACKSOLVE_OT_set_surface.bl_idname, icon="MESH_PLANE")
+        layout.operator(TRACKSOLVE_OT_densify.bl_idname, icon="PARTICLE_POINT")
         found = stored(context.scene, FOUND_KEY)
+        if found and "planes" in found:
+            col = layout.column(align=True)
+            for i, plane in enumerate(found["planes"]):
+                op = col.operator(
+                    TRACKSOLVE_OT_pick_surface.bl_idname,
+                    text=plane_line(i, plane).strip(),
+                    depress=i == found["pick"],
+                )
+                op.index = i
         surface = stored(context.scene, SURFACE_KEY)
         if surface:
-            _result(layout, context, surface_lines(surface))
+            densified = surface.get("densify")
+            lines = surface_lines(surface)
+            _result(layout, context, [densify_lines(densified), *lines] if densified else lines)
         elif found:
-            _result(layout, context, found_lines(found))
+            _result(layout, context, found_lines(found)[:1] + found_lines(found)[-1:])
 
 
 class TRACKSOLVE_PT_scale(_Section, bpy.types.Panel):
@@ -535,8 +738,15 @@ class TRACKSOLVE_PT_scale(_Section, bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        layout.prop(context.scene.tracksolve, "scale_length", text="Length (m)")
-        layout.operator(TRACKSOLVE_OT_set_scale.bl_idname, icon="DRIVER_DISTANCE")
+        s = context.scene.tracksolve
+        col = layout.column(align=True)
+        col.prop(s, "scale_preset", text="")
+        col.prop(s, "scale_length", text="Length (m)")
+        if _preset(s) and PRESETS[_preset(s)][2]:
+            layout.prop(s, "sheet_check")
+        row = layout.row(align=True)
+        row.operator(TRACKSOLVE_OT_set_scale.bl_idname, icon="DRIVER_DISTANCE")
+        row.operator(TRACKSOLVE_OT_click_scale.bl_idname, icon="RESTRICT_SELECT_OFF")
         scale = stored(context.scene, SCALE_KEY)
         if scale:
             _result(layout, context, scale_lines(scale))
@@ -582,12 +792,16 @@ class TRACKSOLVE_PT_planar(_Section, bpy.types.Panel):
 
 
 classes = (
+    TRACKSOLVE_point,
     TRACKSOLVE_settings,
     TRACKSOLVE_OT_open_plate,
     TRACKSOLVE_OT_track,
     TRACKSOLVE_OT_find_surface,
+    TRACKSOLVE_OT_pick_surface,
+    TRACKSOLVE_OT_densify,
     TRACKSOLVE_OT_set_surface,
     TRACKSOLVE_OT_set_scale,
+    TRACKSOLVE_OT_click_scale,
     TRACKSOLVE_OT_drop_cubes,
     TRACKSOLVE_OT_pick_corners,
     TRACKSOLVE_OT_planar_track,

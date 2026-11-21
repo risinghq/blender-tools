@@ -32,7 +32,7 @@ from .options import PLANAR_DEFAULTS, PLANAR_SCALED, resolve
 from .plane import fit_surface
 from .scene import camera_matrices, solver_camera, tag, tagged
 from .surface import units
-from .tracks import live_at
+from .tracks import clear_of, live_at
 from .verdict import frame_ranges
 
 PLANAR_KEY = "tracksolve_planar"
@@ -159,18 +159,17 @@ class _Features:
         the features live there. Returns the new tracks."""
         editor = self.editor
         alive = [t for t in editor.tracks if live_at(t, frame)]
-        new = editor.detect(frame, o["detect_threshold"], spacing, 0)
-        if not new:
-            return []
-        at = self._at(new, frame) * self.size
-        keep = quads.inside(at, region, o["pattern_size"] / 2)
-        if alive:
-            taken = self._at(alive, frame) * self.size
-            gap = np.linalg.norm(at[:, None, :] - taken[None, :, :], axis=-1).min(axis=1)
-            keep &= gap >= spacing
-        kept = {t.name for t, k in zip(new, keep, strict=True) if k}
-        editor.delete([t for t in new if t.name not in kept])
-        return [editor.tracks[n] for n in kept]
+        return editor.detect(
+            frame,
+            o["detect_threshold"],
+            spacing,
+            0,
+            inside=region,
+            keep=lambda at: (
+                quads.inside(at, region, o["pattern_size"] / 2)
+                & clear_of(at, alive, frame, editor.clip.size, spacing)
+            ),
+        )
 
 
 def _spacing(region, o):

@@ -1,6 +1,8 @@
 """More points on a set surface: features detected inside its outline,
 tracked, and placed against the fixed solved cameras."""
 
+from functools import partial
+
 import numpy as np
 
 from blender_tools.lens_maps import clip_lens
@@ -19,7 +21,7 @@ from .scene import (
     surface_axes,
 )
 from .surface import set_surface
-from .tracks import crowded, live_at, live_frames, pixel
+from .tracks import clear_of, live_at, live_frames
 
 OPTIONS = {"detect_every": 4, "detect_threshold": 0.01, "min_distance": 12, "margin": 16}
 REPROJECTION_PX = 1.0
@@ -40,6 +42,10 @@ def _outline(measured):
     return centroid + np.array(measured["outline"]) @ axes[:2]
 
 
+def _kept(at, polygon, alive, frame, clip, o):
+    return plane.within(at, polygon) & clear_of(at, alive, frame, clip.size, o["min_distance"])
+
+
 def _detect(editor, cameras, lens, outline, o, log):
     """Track features detected inside the outline seen on every
     detect_every-th solved frame, away from the tracks live there."""
@@ -50,14 +56,17 @@ def _detect(editor, cameras, lens, outline, o, log):
         if (depth <= 0).any():
             continue
         alive = [t for t in clip.tracking.tracks if live_at(t, frame)]
-        new = editor.detect(frame, o["detect_threshold"], o["min_distance"], o["margin"])
-        inside = [t for t in new if plane.within([pixel(t, frame, clip.size)], polygon)[0]]
-        close = {t.name for t in crowded(inside, alive, frame, clip.size, o["min_distance"])}
-        names = {t.name for t in inside} - close
-        editor.delete([t for t in new if t.name not in names])
-        keep = [clip.tracking.tracks[n] for n in names]
-        editor.track(keep, frame)
-        added += sorted(names)
+        new = editor.detect(
+            frame,
+            o["detect_threshold"],
+            o["min_distance"],
+            o["margin"],
+            inside=polygon,
+            keep=partial(_kept, polygon=polygon, alive=alive, frame=frame, clip=clip, o=o),
+        )
+        editor.track(new, frame)
+        names = sorted(t.name for t in new)
+        added += names
         log(f"frame {frame}: {len(names)} features inside the surface")
     return added
 

@@ -1,6 +1,8 @@
 """Feature detection, tracking and the set of tracks the solver may use."""
 
-import math
+from functools import partial
+
+import numpy as np
 
 
 def live_at(track, frame):
@@ -26,14 +28,13 @@ def live_counts(tracks, first, last):
     return counts
 
 
-def crowded(new, alive, frame, size, min_distance):
-    taken = [pixel(t, frame, size) for t in alive]
-    crowded = []
-    for track in new:
-        x, y = pixel(track, frame, size)
-        if any(math.hypot(x - u, y - v) < min_distance for u, v in taken):
-            crowded.append(track)
-    return crowded
+def clear_of(pixels, alive, frame, size, min_distance):
+    """Mask of pixels, an (N, 2) array, at least min_distance from every
+    track in alive on frame."""
+    if not alive:
+        return np.ones(len(pixels), bool)
+    taken = np.array([pixel(t, frame, size) for t in alive])
+    return np.linalg.norm(pixels[:, None] - taken[None], axis=-1).min(axis=1) >= min_distance
 
 
 def detect_and_track(editor, first, last, o, log):
@@ -47,12 +48,15 @@ def detect_and_track(editor, first, last, o, log):
     batches = []
     for frame in range(first, last + 1, o["detect_every"]):
         alive = [t for t in clip.tracking.tracks if live_at(t, frame)]
-        new = editor.detect(frame, o["detect_threshold"], o["min_distance"], o["margin"])
-        close = crowded(new, alive, frame, clip.size, o["min_distance"])
-        # A deleted track's Python object dangles, so filter before deleting.
-        names = {t.name for t in close}
-        new = [t for t in new if t.name not in names]
-        editor.delete(close)
+        new = editor.detect(
+            frame,
+            o["detect_threshold"],
+            o["min_distance"],
+            o["margin"],
+            keep=partial(
+                clear_of, alive=alive, frame=frame, size=clip.size, min_distance=o["min_distance"]
+            ),
+        )
         editor.track(new, frame)
         batches.append({"frame": frame, "live": len(alive), "added": len(new)})
         log(f"frame {frame}: {len(alive)} live, {len(new)} added")

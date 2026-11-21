@@ -40,12 +40,20 @@ def cast(matrix, lens, pixel, centroid, normal):
     return origin + t * ray if t > 0 else None
 
 
-def _errors(matrices, lens, pixels, point):
-    out = []
-    for matrix, pixel in zip(matrices, pixels, strict=True):
-        seen, depth = lens.project(matrix, [point])
-        out.append(seen[0] - pixel if depth[0] > 0 else np.full(2, 1e6))
-    return np.concatenate(out)
+def _seen(inverses, lens, point):
+    """Where each camera, given by its inverse world matrix, sees point,
+    and the point's depth in front of it."""
+    local = inverses[:, :3, :3] @ point + inverses[:, :3, 3]
+    depth = -local[:, 2]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return lens.to_pixels(local[:, :2] / depth[:, None]), depth
+
+
+def _errors(inverses, lens, pixels, point):
+    seen, depth = _seen(inverses, lens, point)
+    miss = seen - pixels
+    miss[~(depth > 0)] = 1e6
+    return miss.ravel()
 
 
 def _refine(residual, params):
@@ -75,8 +83,13 @@ def triangulate(matrices, lens, pixels):
     """
     if len(matrices) < MIN_VIEWS:
         return None
-    origins = np.array([np.asarray(m, float)[:3, 3] for m in matrices])
-    rays = np.concatenate([directions(m, lens, [p]) for m, p in zip(matrices, pixels, strict=True)])
+    cameras = np.asarray(matrices, float)
+    pixels = np.asarray(pixels, float).reshape(-1, 2)
+    origins = cameras[:, :3, 3]
+    turns = cameras[:, :3, :3] / np.linalg.norm(cameras[:, :3, :3], axis=1, keepdims=True)
+    local = np.c_[lens.to_normalised(pixels), -np.ones(len(pixels))]
+    rays = np.einsum("vij,vj->vi", turns, local)
+    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
     if not np.isfinite(rays).all():
         return None
     across = np.eye(3)[None] - rays[:, :, None] * rays[:, None, :]
@@ -84,8 +97,8 @@ def triangulate(matrices, lens, pixels):
     if np.linalg.cond(lhs) > 1e12:
         return None
     start = np.linalg.solve(lhs, (across @ origins[:, :, None]).sum(axis=0)[:, 0])
-    point, rms = _refine(lambda x: _errors(matrices, lens, pixels, x), start)
-    depths = [lens.project(m, [point])[1][0] for m in matrices]
-    if min(depths) <= 0:
+    inverses = np.linalg.inv(cameras)
+    point, rms = _refine(lambda x: _errors(inverses, lens, pixels, x), start)
+    if not (_seen(inverses, lens, point)[1] > 0).all():
         return None
     return point, rms

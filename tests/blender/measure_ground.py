@@ -2,59 +2,79 @@
 
 blender -b SOLVED.blend -P measure_ground.py -- TRUTH_JSON
 
-Prints "GROUND " and JSON. The solve is aligned to the truth by the
-similarity transform that best maps the solved camera positions onto the
-true ones, and that alignment places each solved point on the true ground
-or above it. When the scene has a surface, it also compares the scene's
-camera with the true one on every frame, and when it has dropped cubes,
-where each cube is on the last frame.
+Prints "GROUND " and JSON. Each track the solve or Densify placed is
+placed again by triangulating its markers through the true cameras, which
+puts it on the true ground or above it whatever the solve did. When the
+scene has a surface, it also compares the scene's camera with the true one
+on every frame, and when it has dropped cubes, where each cube is on the
+last frame.
 """
 
 import json
 import sys
+from pathlib import Path
 
 import bpy
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from blender_tools.lens import Lens  # noqa: E402
+from tracksolve import rays  # noqa: E402
+from tracksolve.scene import marker_pixels, solved_points  # noqa: E402
 
 ON_GROUND = 0.03
 ABOVE_GROUND = 0.08
 
 
-def similarity(solved, true):
-    """(scale, rotation, offset) that maps solved camera matrices onto the
-    true ones. The rotation comes from the cameras' orientations, since a
-    nearly straight path leaves the turn about it loose; scale and offset
-    then come from the positions."""
-    turns = sum(t[:3, :3] @ s[:3, :3].T for s, t in zip(solved, true, strict=True))
-    u, _, vt = np.linalg.svd(turns)
-    rotation = u @ np.diag([1, 1, np.linalg.det(u @ vt)]) @ vt
-    p = np.array([s[:3, 3] for s in solved]) @ rotation.T
-    q = np.array([t[:3, 3] for t in true])
-    pc, qc = p - p.mean(0), q - q.mean(0)
-    scale = float((pc * qc).sum() / (pc**2).sum())
-    return scale, rotation, q.mean(0) - scale * p.mean(0)
+def true_lens(truth, size):
+    focal = truth["lens"] / truth["sensor"] * size[0]
+    return Lens("POLYNOMIAL", focal, (size[0] / 2, size[1] / 2), tuple(size))
 
 
-def tracks_by_truth(clip, truth):
-    rec = clip.tracking.objects.active.reconstruction
-    solved = [np.array(c.matrix) for c in rec.cameras]
-    true = [np.array(truth["frames"][str(c.frame)]) for c in rec.cameras]
-    scale, rotation, offset = similarity(solved, true)
+def true_point(clip, truth, name):
+    """The track's point triangulated through the true cameras, or None."""
+    seen = {f: p for f, p in marker_pixels(clip, name).items() if str(f) in truth["frames"]}
+    frames = sorted(seen)
+    found = rays.triangulate(
+        [np.array(truth["frames"][str(f)]) for f in frames],
+        true_lens(truth, clip.size),
+        [seen[f] for f in frames],
+    )
+    return None if found is None else found[0]
+
+
+def tracks_by_truth(scene, clip, truth):
+    heights = {}
+    for name in solved_points(scene, clip):
+        point = true_point(clip, truth, name)
+        if point is not None:
+            heights[name] = point[2]
     tracks = [t for t in clip.tracking.tracks if t.has_bundle]
-    points = scale * np.array([tuple(t.bundle) for t in tracks]) @ rotation.T + offset
     return {
-        "ground": [t.name for t, p in zip(tracks, points, strict=True) if abs(p[2]) < ON_GROUND],
-        "raised": [t.name for t, p in zip(tracks, points, strict=True) if p[2] > ABOVE_GROUND],
+        "ground": sorted(n for n, z in heights.items() if abs(z) < ON_GROUND),
+        "raised": sorted(n for n, z in heights.items() if z > ABOVE_GROUND),
         "markers": [marker_track(clip, tracks, truth, x, y) for x, y in truth["markers"]],
+        "marker_pixels": marker_pixels_on(scene, clip, truth),
     }
 
 
 def true_pixel(truth, frame, point, size):
     """Where the true camera sees point on frame, origin bottom left."""
     m = np.array(truth["frames"][str(frame)])
-    local = m[:3, :3].T @ (np.asarray(point, float) - m[:3, 3])
-    focal = truth["lens"] / truth["sensor"] * size[0]
-    return focal * local[:2] / -local[2] + np.array(size) / 2
+    return true_lens(truth, size).project(m, [point])[0][0]
+
+
+def marker_pixels_on(scene, clip, truth):
+    """{frame: [[x, y], ...]}: where the true camera sees each marker on the
+    first and middle frames, in pixels from the top left."""
+    size = clip.size
+    frames = (scene.frame_start, (scene.frame_start + scene.frame_end) // 2)
+    out = {}
+    for frame in frames:
+        pixels = [true_pixel(truth, frame, (x, y, 0), size) for x, y in truth["markers"]]
+        out[str(frame)] = [[float(p[0]), float(size[1] - p[1])] for p in pixels]
+    return out
 
 
 def marker_track(clip, tracks, truth, x, y):
@@ -113,7 +133,7 @@ def main():
         truth = json.load(f)
     scene = bpy.context.scene
     result = {
-        **tracks_by_truth(scene.active_clip, truth),
+        **tracks_by_truth(scene, scene.active_clip, truth),
         "objects": sorted(o.name for o in bpy.data.objects),
         "units": scene.unit_settings.system,
     }

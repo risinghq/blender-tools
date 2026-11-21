@@ -68,19 +68,55 @@ def oriented(ground, name):
     return target, found
 
 
-def test_found_surface_and_scale_put_the_camera_at_its_true_height(ground):
-    _, truth, facts = ground
-    blend, found = oriented(ground, "height")
-
-    on_plane = set(found["tracks"]["used"] + found["tracks"]["rejected"])
-    assert not on_plane & set(facts["raised"])
-    assert len(on_plane & set(facts["ground"])) >= 0.95 * len(facts["ground"])
-
+def assert_true_height(blend, truth):
     result = measure(blend, truth)
     assert result["units"] == "METRIC"
     for row in result["camera"]:
         assert row["height"] == pytest.approx(row["true"], rel=0.05), row
         assert row["up_deg"] < 2.0, row
+
+
+def test_found_surface_and_scale_put_the_camera_at_its_true_height(ground):
+    _, truth, facts = ground
+    blend, found = oriented(ground, "height")
+
+    ranked = found["ranked"]
+    assert len(ranked["planes"]) > 1
+    assert ranked["pick"] == ranked["default"]
+    assert ranked["planes"][ranked["pick"]]["facing"] == "floor"
+    on_plane = set(found["tracks"]["used"] + found["tracks"]["rejected"])
+    assert not on_plane & set(facts["raised"])
+    assert len(on_plane & set(facts["ground"])) >= 0.95 * len(facts["ground"])
+    assert_true_height(blend, truth)
+
+
+def test_densify_adds_points_on_the_floor_and_none_from_the_boxes(ground):
+    blend, truth, _ = ground
+    target = copy(blend, "densify")
+    report = done("surface", target, "--find", "--densify")
+
+    added = report["densify"]["tracks"]
+    facts = measure(target, truth)
+    assert len(added) >= 20, report["densify"]
+    assert not set(added) & set(facts["raised"])
+    assert len(set(added) & set(facts["ground"])) >= 0.9 * len(added)
+    assert report["densify"]["rms_after"] <= report["densify"]["rms_before"]
+    assert report["points"]["used"] == report["densify"]["points_after"]
+
+
+def test_clicked_scale_puts_the_camera_at_its_true_height(ground):
+    blend, truth, facts = ground
+    target = copy(blend, "clicked")
+    done("surface", target, "--find")
+    frame, (a, b) = list(facts["marker_pixels"].items())[-1]
+    points = [f"{x},{y}" for x, y in (a, b)]
+    report = done(
+        "scale", target, "--frame", frame, "--points", *points, "--length", facts["distance"]
+    )
+
+    assert report["tracks"] == []
+    assert report["frame"] == int(frame)
+    assert_true_height(target, truth)
 
 
 def test_scale_before_surface_gives_the_same_scene(ground):
@@ -104,20 +140,29 @@ def test_scale_before_surface_gives_the_same_scene(ground):
 def test_refused_steps_change_nothing(ground):
     blend, _, facts = ground
     a, b = facts["ground"][:2]
+    frame, pixels = list(facts["marker_pixels"].items())[0]
     out = steps(
         blend,
         ["state"],
         ["surface", [a, b]],
         ["scale", a, "no such track", 1.0],
         ["drop", 4, 0.1, 0.5, 1],
+        ["densify"],
+        ["clicked", int(frame), pixels, 1.0],
+        ["pick", 0],
+        ["find", 9],
         ["state"],
     )
-    assert [o.get("refused", "")[:12] for o in out[1:4]] == [
+    assert [o.get("refused", "")[:12] for o in out[1:-1]] == [
         "Select 3 or ",
         "no track nam",
         "Set a surfac",
+        "Set the surf",
+        "Set the surf",
+        "Find the sur",
+        "pick a plane",
     ]
-    assert out[0]["result"] == out[4]["result"]
+    assert out[0]["result"] == out[-1]["result"]
 
     m, n = (m["track"] for m in facts["markers"])
     out = steps(
@@ -127,18 +172,36 @@ def test_refused_steps_change_nothing(ground):
         ["surface", facts["ground"]],
         ["scale", m, n, facts["distance"]],
         ["drop", 4, 0.1, 0.5, 1],
+        ["densify"],
+        ["clicked", int(frame), pixels, 1.0],
         ["state"],
     )
-    assert {o.get("refused") for o in out[2:5]} == {
+    assert {o.get("refused") for o in out[2:-1]} == {
         "the scene has no camera that follows the solve"
     }
-    assert out[1]["result"] == out[5]["result"]
+    assert out[1]["result"] == out[-1]["result"]
 
     before = blend.read_bytes()
     proc = shell("surface", blend, a, b)
     assert proc.returncode == REFUSED, proc.stdout + proc.stderr
     assert "refused: Select 3 or more tracks" in proc.stdout
     assert blend.read_bytes() == before
+
+
+def test_densify_refusal_changes_nothing_when_clicked_scale_cannot_be_recast(ground):
+    blend, _, facts = ground
+    frame, pixels = list(facts["marker_pixels"].items())[0]
+    out = steps(
+        blend,
+        ["surface", facts["ground"]],
+        ["clicked", int(frame), pixels, 1.0],
+        ["unsolved_click"],
+        ["state"],
+        ["densify"],
+        ["state"],
+    )
+    assert "has no solved camera" in out[4].get("refused", ""), out[4]
+    assert out[3]["result"] == out[5]["result"]
 
 
 def test_dropped_cubes_rest_on_the_surface_and_a_second_drop_replaces_the_first(ground):

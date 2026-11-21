@@ -6,7 +6,8 @@ STEPS_JSON is a list of [name, *arguments]. Prints "STEPS " and a list
 with, for each step, its result or the message it refused with. The
 "state" step records everything the steps may change, "cameras" the
 scene camera's world matrix on every frame, and "detach" stops the scene
-camera following the solve. Nothing is saved.
+camera following the solve, and "unsolved_click" moves the stored
+clicked scale to a frame the solve has no camera for. Nothing is saved.
 """
 
 import json
@@ -18,8 +19,17 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tracksolve.densify import densify  # noqa: E402
 from tracksolve.drop import drop_cubes  # noqa: E402
-from tracksolve.surface import clear_setup, set_scale, set_surface  # noqa: E402
+from tracksolve.scene import SCALE_KEY, store, stored  # noqa: E402
+from tracksolve.surface import (  # noqa: E402
+    clear_setup,
+    clicked_scale,
+    find_surface,
+    pick_surface,
+    set_scale,
+    set_surface,
+)
 
 
 def state(scene, clip):
@@ -42,6 +52,8 @@ def state(scene, clip):
         "rigid_body": scene.rigidbody_world is not None,
         "engine": scene.render.engine,
         "selected": sorted(t.name for t in clip.tracking.tracks if t.select),
+        "tracks": sorted(t.name for t in clip.tracking.tracks),
+        "frame": scene.frame_current,
     }
 
 
@@ -59,12 +71,25 @@ def detach(scene, clip):
             scene.camera.constraints.remove(con)
 
 
+def unsolved_click(scene, clip):
+    """Move the stored clicked scale to a frame with no solved camera, so
+    the next refit cannot cast its points again."""
+    store(scene, SCALE_KEY, {**stored(scene, SCALE_KEY), "frame": scene.frame_end + 100})
+
+
 STEPS = {
     "surface": lambda s, c, names: set_surface(s, c, names),
     "scale": lambda s, c, a, b, length: set_scale(s, c, [a, b], length),
     "drop": lambda s, c, count, size, height, seed: drop_cubes(s, c, count, size, height, seed),
+    "find": lambda s, c, pick=None: find_surface(s, c, pick),
+    "pick": lambda s, c, index: pick_surface(s, c, index),
+    "densify": lambda s, c: densify(s, c, log=lambda line: None)[0],
+    "clicked": lambda s, c, frame, pixels, length, preset=None: clicked_scale(
+        s, c, frame, pixels, length, preset
+    ),
     "clear": lambda s, c: clear_setup(s),
     "detach": detach,
+    "unsolved_click": unsolved_click,
     "state": state,
     "cameras": cameras,
 }

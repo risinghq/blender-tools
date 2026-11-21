@@ -2,21 +2,27 @@
 
 bin/blender tests/blender/panel_screenshot.py --window --user [--windows]
     --send CLIP [--send TRUTH_JSON] --out DIR
+    [-- [--densify] [--preset KEY --frame F --points X,Y X,Y [--corners X,Y X,Y]]
+        [--cube-size METRES]]
 
 CLIP is a frame, a movie or a plate folder bin/ingest wrote; a plate opens
 with Open Plate. --user starts Blender with the user's extensions, so the
 buttons are the ones bin/install put there. Removes the startup objects,
 opens the clip in a Movie Clip Editor over the whole window and presses
-Track and Solve, then Find Surface, Set Surface, Set Scale and Drop Cubes,
-stopping at the first that does not finish. Set Scale uses the two tracks
-nearest the markers in TRUTH_JSON, the ground clip's truth, and their true
-distance; without it, the first and last found tracks at 1 m. Writes
-panel.png of the editor with its panel, camera.png of the 3D view through
-the camera on the last frame, and steps.json with each button's result and
-what the steps stored.
+Track and Solve, then Find Surface, Set Surface, Densify with --densify,
+the scale button and Drop Cubes, stopping at the first that does not
+finish. With --preset the scale is Click 2 Points, given the points and the
+sheet's other corners in pixels from the top left of frame F. Otherwise it
+is Set Scale on the two tracks nearest the markers in TRUTH_JSON, the
+ground clip's truth, and their true distance; without it, the first and
+last found tracks at 1 m. Writes panel.png of the editor with its panel,
+camera.png of the 3D view through the camera on the last frame, and
+steps.json with each button's result and what the steps stored.
 """
 
+import argparse
 import json
+import sys
 
 import bpy
 import numpy as np
@@ -60,7 +66,39 @@ def open_clip(space, path):
         space.clip = bpy.data.movieclips.load(str(path))
 
 
-def press_buttons(clip_path, truth_path):
+def options():
+    def point(text):
+        return tuple(float(v) for v in text.split(","))
+
+    parser = argparse.ArgumentParser(prog="panel_screenshot")
+    parser.add_argument("--densify", action="store_true")
+    parser.add_argument("--preset")
+    parser.add_argument("--frame", type=int, default=1)
+    parser.add_argument("--points", type=point, nargs=2, default=[])
+    parser.add_argument("--corners", type=point, nargs=2, default=[])
+    parser.add_argument("--cube-size", type=float, default=DROP_SIZE)
+    return parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
+
+
+def press_scale(clip, scene, found, truth_path, o):
+    if o.preset:
+        scene.tracksolve.scale_preset = o.preset
+        scene.tracksolve.sheet_check = bool(o.corners)
+        height = clip.size[1]
+        clicks = [*o.points, *o.corners]
+        points = [{"name": str(i), "co": (x, height - y)} for i, (x, y) in enumerate(clicks)]
+        return sorted(bpy.ops.tracksolve.click_scale(frame=o.frame, points=points))
+    if truth_path:
+        truth = json.loads(truth_path.read_text(encoding="utf-8"))
+        pair, length = marker_tracks(clip, truth), truth["marker_distance"]
+    else:
+        pair, length = [found[0], found[-1]], 1.0
+    select(clip, pair)
+    scene.tracksolve.scale_length = length
+    return sorted(bpy.ops.tracksolve.set_scale())
+
+
+def press_buttons(clip_path, truth_path, o):
     """Press each button in turn; returns {button: result} up to the first
     that does not finish. Track and Solve must finish."""
     for obj in list(bpy.data.objects):
@@ -82,18 +120,15 @@ def press_buttons(clip_path, truth_path):
         results["set_surface"] = sorted(bpy.ops.tracksolve.set_surface())
         if results["set_surface"] != ["FINISHED"]:
             return results
-        if truth_path:
-            truth = json.loads(truth_path.read_text(encoding="utf-8"))
-            pair, length = marker_tracks(clip, truth), truth["marker_distance"]
-        else:
-            pair, length = [found[0], found[-1]], 1.0
-        select(clip, pair)
-        scene.tracksolve.scale_length = length
-        results["set_scale"] = sorted(bpy.ops.tracksolve.set_scale())
-        if results["set_scale"] != ["FINISHED"]:
+        if o.densify:
+            results["densify"] = sorted(bpy.ops.tracksolve.densify())
+            if results["densify"] != ["FINISHED"]:
+                return results
+        results["scale"] = press_scale(clip, scene, found, truth_path, o)
+        if results["scale"] != ["FINISHED"]:
             return results
         scene.tracksolve.drop_count = DROP_COUNT
-        scene.tracksolve.drop_size = DROP_SIZE
+        scene.tracksolve.drop_size = o.cube_size
         results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())
         select(clip, found)
     return results
@@ -102,11 +137,11 @@ def press_buttons(clip_path, truth_path):
 def proof():
     sent = session.sent()
     out = session.out_dir()
-    results = press_buttons(sent[0], sent[1] if len(sent) > 1 else None)
+    results = press_buttons(sent[0], sent[1] if len(sent) > 1 else None, options())
     scene = bpy.context.scene
     stored = {
         key: json.loads(scene[f"tracksolve_{key}"])
-        for key in ("report", "surface", "scale", "drop")
+        for key in ("report", "found", "surface", "scale", "drop")
         if scene.get(f"tracksolve_{key}")
     }
     (out / "steps.json").write_text(

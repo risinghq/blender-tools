@@ -19,9 +19,12 @@ def blender_binary():
     return path
 
 
-def run_blender(*args, env=None):
-    """Run Blender in the background and return its output."""
-    cmd = [blender_binary(), "-b", "--python-exit-code", "1", *map(str, args)]
+def run_blender(*args, env=None, factory=True):
+    """Run Blender in the background and return its output. With factory,
+    it starts without the user's preferences and extensions, so an installed
+    blender_tools wheel cannot stand in for the repository's."""
+    startup = ["--factory-startup"] if factory else []
+    cmd = [blender_binary(), "-b", *startup, "--python-exit-code", "1", *map(str, args)]
     proc = subprocess.run(
         cmd, capture_output=True, text=True, errors="replace", timeout=BLENDER_TIMEOUT, env=env
     )

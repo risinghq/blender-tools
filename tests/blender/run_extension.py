@@ -4,12 +4,13 @@ blender -b -P run_extension.py -- CLIP
 
 Run it with BLENDER_USER_RESOURCES set to the user folder bin/install put
 the extension in, so the extension loads from the repository install.
-Presses Track and Solve, then Find
-Surface, Set Surface, Set Scale on two of the surface's tracks, Drop
-Cubes, and Planar Track on a quad of the ground in the first frame.
-Prints "EXTRESULT " and the results of the operators, "EXTREPORT "
-and the tracking report stored on the scene, and "EXTSTEPS " and JSON of
-what the later steps stored.
+Presses Track and Solve, then Find Surface and Set Surface, checks that
+Densify is enabled without pressing it, then presses Click 2 Points on two
+of the surface's markers, Set Scale on two of the surface's tracks, Drop
+Cubes, and Planar Track on a quad of the ground in the first frame. Prints
+"EXTRESULT " and the results of the operators, "EXTREPORT " and the
+tracking report stored on the scene, and "EXTSTEPS " and JSON of what the
+later steps stored.
 """
 
 import json
@@ -46,8 +47,18 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     results["set_surface_with_2"] = bpy.ops.tracksolve.set_surface.poll()
     select(found)
     results["set_surface"] = sorted(bpy.ops.tracksolve.set_surface())
-    select([found[0], found[-1]])
+    results["densify_ready"] = bpy.ops.tracksolve.densify.poll()
     scene.tracksolve.scale_length = 2.0
+    frame = scene.frame_start
+    markers = [clip.tracking.tracks[n].markers.find_frame(frame) for n in found]
+    live = [m.co for m in markers if m and not m.mute]
+    points = [
+        {"name": str(i), "co": (co[0] * clip.size[0], co[1] * clip.size[1])}
+        for i, co in enumerate((live[0], live[-1]))
+    ]
+    results["click_scale"] = sorted(bpy.ops.tracksolve.click_scale(frame=frame, points=points))
+    results["clicked_frame"] = json.loads(scene["tracksolve_scale"])["frame"]
+    select([found[0], found[-1]])
     results["set_scale"] = sorted(bpy.ops.tracksolve.set_scale())
     scene.tracksolve.drop_count = 3
     results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())

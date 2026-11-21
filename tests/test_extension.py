@@ -29,10 +29,13 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(c
         "--",
         clips / "motion" / "f_0001.png",
         env={**env, "BLENDER_USER_RESOURCES": str(user)},
+        factory=False,
     )
 
     results = printed(output, "EXTRESULT ")
     assert results.pop("set_surface_with_2") is False
+    assert results.pop("densify_ready") is True
+    assert results.pop("clicked_frame") == 1
     assert results == dict.fromkeys(results, ["FINISHED"])
     report = printed(output, "EXTREPORT ")
     assert report["frames"]["solved"] == report["frames"]["total"] == 60

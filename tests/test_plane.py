@@ -2,12 +2,15 @@ import numpy as np
 import pytest
 
 from tracksolve.plane import (
+    default_pick,
+    find_threshold,
     fit_surface,
     heights,
     plane_rectangle,
-    ransac_plane,
+    ranked_planes,
     scale_factor,
     scaled,
+    sheet_check,
     surface_matrix,
     transform,
 )
@@ -59,19 +62,100 @@ def test_fit_surface_keeps_exactly_coplanar_points():
     assert fit["used"].all()
 
 
-def test_ransac_plane_finds_the_largest_plane_and_not_the_boxes():
-    floor = ground(150, 2, noise=0.003, long_side=10, short_side=10)
-    rng = np.random.default_rng(3)
-    wall = np.c_[rng.uniform(-3, 3, 60), np.full(60, 6.0), rng.uniform(0.5, 4, 60)]
-    boxes = rng.uniform([-5, -5, 0.4], [5, 5, 2.0], (50, 3))
-    frame = tilted_frame(4)
-    points = to_solve(np.r_[floor, wall, boxes], frame)
-    cameras = to_solve([[0, -12, 2], [3, -12, 2.5]], frame)
-    from tracksolve.plane import find_threshold
+def looking(eye, target):
+    """A camera matrix at eye looking at target, level, -Z forward, +Y up."""
+    back = np.asarray(eye, float) - target
+    back /= np.linalg.norm(back)
+    right = np.cross([0, 0, 1], back)
+    right /= np.linalg.norm(right)
+    m = np.eye(4)
+    m[:3, :3] = np.c_[right, np.cross(back, right), back]
+    m[:3, 3] = eye
+    return m
 
-    found = ransac_plane(points, find_threshold(points, cameras))
-    assert found[:150].mean() > 0.95
-    assert not found[150:].any()
+
+def room(seed, floor=60, wall=120, boxes=30, far=0, through=0):
+    """Labelled points of a room seen by cameras walking along x at 1.6 m:
+    a floor at z = 0 in front of them, a larger wall at y = 8 behind it,
+    boxes on the floor, a patch at z = 0 far beyond the floor, and points
+    behind the wall."""
+    rng = np.random.default_rng(seed)
+    parts = {
+        "floor": np.c_[rng.uniform(-2, 2, (floor, 2)) + [0, 4], rng.normal(0, 0.003, floor)],
+        "wall": np.c_[
+            rng.uniform(-4, 4, wall), rng.normal(8, 0.003, wall), rng.uniform(0.2, 3, wall)
+        ],
+        "boxes": rng.uniform([-2, 2, 0.3], [2, 6, 1.2], (boxes, 3)),
+        "far": np.c_[rng.uniform(-1, 1, (far, 2)) + [0, 40], np.zeros(far)],
+        "through": np.c_[
+            rng.uniform(-3, 3, through), np.full(through, 11.0), rng.uniform(0.5, 2.5, through)
+        ],
+    }
+    labels = np.concatenate([[name] * len(p) for name, p in parts.items()])
+    cameras = [looking([x, 0, 1.6], [x, 5, 0]) for x in np.linspace(-1, 1, 8)]
+    return np.concatenate(list(parts.values())), labels, np.array(cameras)
+
+
+def rank(points, cameras):
+    frame = tilted_frame(9)
+    rotation, offset = frame
+    solved = to_solve(points, frame)
+    moved = cameras.copy()
+    moved[:, :3, :3] = rotation @ cameras[:, :3, :3]
+    moved[:, :3, 3] = to_solve(cameras[:, :3, 3], frame)
+    eyes = np.repeat(moved[:, :3, 3], len(points), axis=0)
+    index = np.tile(np.arange(len(points)), len(moved))
+    threshold = find_threshold(solved, moved[:, :3, 3])
+    return ranked_planes(solved, threshold, (eyes, index), moved)
+
+
+@pytest.mark.parametrize(
+    ("scene", "picked"),
+    [
+        pytest.param(room(1), "floor", id="the floor though the wall has more points"),
+        pytest.param(room(2, far=12), "floor", id="the floor without a far patch on its plane"),
+        pytest.param(room(3, through=40), "floor", id="the floor and no wall seen through"),
+        pytest.param(room(4, floor=0, boxes=10), "wall", id="the wall when there is no floor"),
+    ],
+)
+def test_ranked_planes_default_to_the_largest_floor(scene, picked):
+    points, labels, cameras = scene
+    planes = rank(points, cameras)
+    chosen = planes[default_pick(planes)]
+
+    assert chosen["facing"] == picked
+    on = labels[chosen["inliers"]]
+    assert set(on) == {picked}
+    assert len(on) >= 0.95 * (labels == picked).sum()
+    if (labels == "through").any():
+        wall = labels == "wall"
+        assert all((p["inliers"] & wall).sum() < 0.5 * wall.sum() for p in planes)
+
+
+def test_ranked_planes_leave_out_a_plane_the_cameras_cross():
+    points, labels, cameras = room(5, wall=0, boxes=0)
+    rng = np.random.default_rng(6)
+    crossed = np.c_[np.zeros(80), rng.uniform(-3, 8, 80), rng.uniform(0.2, 3, 80)]
+    planes = rank(np.r_[points, crossed], cameras)
+    assert [p["inliers"][: len(points)].all() for p in planes] == [True]
+
+
+@pytest.mark.parametrize(
+    ("corners", "long_error", "short_error"),
+    [
+        pytest.param([[0, 0, 0], [0.297, 0.21, 0], [0.297, 0, 0], [0, 0.21, 0]], 0, 0, id="a4"),
+        pytest.param(
+            [[0, 0, 0], [0.3, 0, 0], [0.3, 0.3, 0], [0, 0.3, 0]],
+            0.3 / 0.297 - 1,
+            0.3 / 0.21 - 1,
+            id="square",
+        ),
+    ],
+)
+def test_sheet_check_measures_sides_from_corners_in_any_order(corners, long_error, short_error):
+    check = sheet_check(corners, (0.297, 0.210))
+    assert check["long_error"] == pytest.approx(long_error, abs=1e-5)
+    assert check["short_error"] == pytest.approx(short_error, abs=1e-5)
 
 
 def test_surface_matrix_puts_the_points_on_z0_facing_the_camera():

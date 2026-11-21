@@ -25,9 +25,13 @@ depends = ["blender"]
 run = "uv run pytest"
 
 [tasks.build]
-description = "Build the extension zip into dist/"
+description = "Build every extension and the extension repository into dist/"
 depends = ["blender"]
-run = "sh tools/build-extension.sh"
+run = "uv run python tools/build.py"
+
+[tasks.install]
+description = "Install or update the extensions from dist/ in a Blender"
+run = "uv run python bin/install"
 
 [tasks.check]
 description = "Lint, format check and tests"

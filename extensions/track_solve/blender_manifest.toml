@@ -1,7 +1,6 @@
 schema_version = "1.0.0"
 
 id = "track_solve"
-version = "1.1.0"
 name = "Auto Track"
 tagline = "Solve a clip's camera, set its surface and drop cubes on it"
 maintainer = "blender-tools contributors"

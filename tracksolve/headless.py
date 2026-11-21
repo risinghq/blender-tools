@@ -13,8 +13,9 @@ from blender_tools.lens_maps import write_lens
 from . import insert as inserts
 from . import planar as planars
 from .densify import densify
-from .drop import drop_cubes
+from .drop import drop_objects
 from .editor import save_blend
+from .layout import add_holdout, set_proxies
 from .lengths import RECTANGLES
 from .pipeline import track_clip
 from .render import preview
@@ -24,8 +25,10 @@ from .summary import (
     densify_lines,
     drop_lines,
     found_lines,
+    holdout_lines,
     lens_lines,
     planar_lines,
+    proxy_lines,
     scale_lines,
     surface_lines,
 )
@@ -117,9 +120,50 @@ def scale(job):
     return {**report, "surface": stored(scene, SURFACE_KEY)}
 
 
+def proxy(job):
+    scene, clip = _solved()
+    report = set_proxies(scene, clip, job["planes"], job["margin"], job["tracks"])
+    for line in proxy_lines(report):
+        say(line)
+    save_blend(bpy.data.filepath)
+    return report
+
+
+def holdout(job):
+    scene, clip = _solved()
+    top = None
+    if job.get("top") is not None:
+        top = (job["top_frame"], _bottom_left(clip, [job["top"]])[0])
+    report = add_holdout(
+        scene,
+        clip,
+        job["frame"],
+        _bottom_left(clip, job["footprint"]),
+        job["shape"],
+        job.get("height"),
+        top,
+        job.get("name"),
+    )
+    for line in holdout_lines(report):
+        say(line)
+    save_blend(bpy.data.filepath)
+    return report
+
+
 def drop(job):
     scene, clip = _solved()
-    report = drop_cubes(scene, clip, job["count"], job["size"], job["height"], job["seed"])
+    report = drop_objects(
+        scene,
+        clip,
+        job["count"],
+        job["size"],
+        job["height"],
+        job["seed"],
+        job.get("source"),
+        job.get("tilt", 180.0),
+        job.get("spin", 360.0),
+        job.get("scale", (1.0, 1.0)),
+    )
     for line in drop_lines(report):
         say(line)
     save_blend(bpy.data.filepath)
@@ -193,6 +237,8 @@ COMMANDS = {
     "track": track,
     "surface": surface,
     "scale": scale,
+    "proxy": proxy,
+    "holdout": holdout,
     "drop": drop,
     "preview": preview_step,
     "lens": lens,

@@ -129,10 +129,48 @@ def planar_lines(name, summary):
     return lines
 
 
-def drop_lines(drop):
-    unit = _unit(drop)
+def proxy_lines(proxies):
+    floor = proxies["floor"]
+    if not proxies["kept"]:
+        return [f"Floor: the rectangle around the surface, area {_n(floor['area'])}"]
+    unit = _unit(proxies)
     lines = [
-        f"{drop['count']} cubes of {_n(drop['size'])} {unit}, seed {drop['seed']}",
+        f"Floor: the surface's outline grown by {_n(proxies['margin'])} {unit}, "
+        f"area {_n(floor['area'])} {unit}^2"
+    ]
+    for p in proxies["planes"]:
+        width, height = p["size"]
+        origin = f"plane {p['plane']}" if p["plane"] else f"{p['points']} named tracks"
+        lines.append(f"Wall from {origin} ({p['facing']}): {_n(width)} x {_n(height)} {unit}")
+    return lines
+
+
+def holdout_lines(holdout):
+    unit = _unit(holdout)
+    x, y, _ = holdout["centre"]
+    if holdout["shape"] == "cylinder":
+        size = f"radius {_n(holdout['radius'])}"
+    else:
+        width, depth, _ = holdout["dimensions"]
+        size = f"{_n(width)} x {_n(depth)}"
+    return [
+        f"{holdout['name']}: {holdout['kind']} {size}, {_n(holdout['height'])} {unit} tall "
+        f"({holdout['height_from']}), at {_n(x)}, {_n(y)}"
+    ]
+
+
+def _dropped(drop):
+    source = drop.get("source")
+    if not source or source["kind"] == "cubes":
+        return f"cubes of {_n(drop['size'])} {_unit(drop)}"
+    kinds = len(source["prototypes"])
+    mixed = f", {kinds} kinds" if kinds > 1 else ""
+    return f"copies of {source['kind']} {source['name']}{mixed}"
+
+
+def drop_lines(drop):
+    lines = [
+        f"{drop['count']} {_dropped(drop)}, seed {drop['seed']}",
         f"{drop['resting']} of {drop['count']} at rest on frame {drop['frames'][1]}",
     ]
     if drop["warning"]:

@@ -1,11 +1,14 @@
-"""Where dropped cubes start and land. Plain numpy, no bpy.
+"""Where dropped bodies start and land. Plain numpy, no bpy.
 
-Cameras are (world matrix, view) pairs: the matrix looks down -Z and may
-carry a uniform scale, and view is a Lens of the clip's pixels.
+Cameras are (world matrix, lens) pairs: the matrix looks down -Z and may
+carry a uniform scale, and lens is the clip's blender_tools.lens.Lens, so a
+point is in view where the distorted plate shows it.
+
+A body is the corners of its bounding box about its origin, scaled and not
+yet rotated. A rotation is a unit quaternion (w, x, y, z).
 """
 
 import math
-from dataclasses import dataclass
 
 import numpy as np
 
@@ -17,33 +20,13 @@ MAX_RAISES = 400
 UNIT_CUBE = np.array([[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)])
 
 
-@dataclass(frozen=True)
-class Lens:
-    focal_px: float
-    centre: tuple
-    size: tuple
-
-
-def pixels(camera, points):
-    """Pixel positions, origin bottom left, of points, and a mask of the
-    points in front of the camera."""
-    matrix, lens = camera
-    matrix = np.asarray(matrix, float)
-    rotation = matrix[:3, :3] / np.linalg.norm(matrix[:3, :3], axis=0)
-    local = (np.asarray(points, float) - matrix[:3, 3]) @ rotation
-    depth = -local[:, 2]
-    ahead = depth > 1e-9
-    safe = np.where(ahead, depth, 1.0)
-    uv = lens.focal_px * local[:, :2] / safe[:, None] + np.asarray(lens.centre)
-    return uv, ahead
-
-
 def in_view(camera, points, inset=0.0):
-    uv, ahead = pixels(camera, points)
-    width, height = camera[1].size
+    matrix, lens = camera
+    uv, shown = lens.shown(matrix, points)
+    width, height = lens.size
     lo = np.array([inset * width, inset * height])
     hi = np.array([width, height]) - lo
-    return ahead & np.all((uv >= lo) & (uv <= hi), axis=1)
+    return shown & np.all((uv >= lo) & (uv <= hi), axis=1)
 
 
 def inside(points_xy, polygon):
@@ -56,7 +39,7 @@ def inside(points_xy, polygon):
 
 
 def candidates(outline, size):
-    """Points on Z = 0 on a grid of half the cube size, inside the outline:
+    """Points on Z = 0 on a grid of half the body size, inside the outline:
     the convex polygon around the surface's tracks, where the footage shows
     a surface. The plane reaches further, past the edge of a real table."""
     outline = np.asarray(outline, float)
@@ -79,10 +62,10 @@ def spread(points, count, size, rng):
     """count of points spread over all of them: a random first point, then
     each time the point farthest from those already picked.
 
-    Refuses when that farthest point is closer than MIN_SPACING cube sizes.
+    Refuses when that farthest point is closer than MIN_SPACING body sizes.
     """
     if not len(points):
-        raise ValueError("no part of the surface stays in the camera's view while the cubes fall")
+        raise ValueError("no part of the surface stays in the camera's view while the objects fall")
     xy = points[:, :2]
     chosen = [int(rng.integers(len(points)))]
     gap = np.linalg.norm(xy - xy[chosen[0]], axis=1)
@@ -90,7 +73,7 @@ def spread(points, count, size, rng):
         far = int(np.argmax(gap))
         if gap[far] < MIN_SPACING * size:
             raise ValueError(
-                f"only {len(chosen)} cubes of this size fit on the part of the surface in view"
+                f"only {len(chosen)} objects of this size fit on the part of the surface in view"
             )
         chosen.append(far)
         gap = np.minimum(gap, np.linalg.norm(xy - xy[far], axis=1))
@@ -108,33 +91,68 @@ def fall_frames(height, gravity, fps):
     return math.ceil(math.sqrt(2 * max(height, 0.0) / gravity) * fps)
 
 
-def plan_fall(outline, cameras, count, size, height, seed, gravity, fps):
-    """Landing points, rotations and start heights of count cubes, with each
-    point in view of every camera from the first until the highest cube can
-    have fallen to the surface. cameras are one per frame, from the first.
+def body_size(bodies):
+    """The longest side of the largest body's bounding box."""
+    return max(float(np.ptp(np.asarray(b, float), axis=0).max()) for b in bodies)
+
+
+def plan_fall(outline, cameras, bodies, rotations, height, seed, gravity, fps):
+    """Landing points and start heights of bodies turned by rotations, with
+    each point in view of every camera from the first until the highest
+    body can have fallen to the surface. cameras are one per frame, from
+    the first.
 
     The cameras after that are left out: a clip that pans off the surface
-    once the cubes are down would refuse every drop. The window and the
+    once the bodies are down would refuse every drop. The window and the
     points depend on each other, so the window grows until it covers the
     fall of the points chosen in it."""
-    rotations = random_rotations(count, seed)
+    size = body_size(bodies)
     end = 1
     while True:
-        points = landing_points(outline, cameras[:end], count, size, seed)
+        points = landing_points(outline, cameras[:end], len(bodies), size, seed)
         starts = [
-            start_height(p, q, size, height, cameras[0])
-            for p, q in zip(points, rotations, strict=True)
+            start_height(p, q, body, height, cameras[0])
+            for p, q, body in zip(points, rotations, bodies, strict=True)
         ]
         need = 1 + fall_frames(max(starts), gravity, fps)
         if need <= end or end == len(cameras):
-            return points, rotations, starts
+            return points, starts
         end = min(need, len(cameras))
 
 
-def random_rotations(count, seed):
-    """count uniform random unit quaternions (w, x, y, z)."""
-    q = np.random.default_rng([seed, 1]).normal(size=(count, 4))
-    return q / np.linalg.norm(q, axis=1, keepdims=True)
+def random_rotations(count, seed, tilt_deg=180.0, spin_deg=360.0):
+    """count random rotations: the body's Z tilted up to tilt_deg from up,
+    with the cosine of the tilt uniform, toward a uniform heading, after a
+    turn of up to spin_deg about its Z. The full ranges are uniform over all
+    rotations."""
+    rng = np.random.default_rng([seed, 1])
+    cos_tilt = rng.uniform(math.cos(math.radians(tilt_deg)), 1.0, count)
+    tilt = np.arccos(np.clip(cos_tilt, -1.0, 1.0))
+    heading = rng.uniform(0.0, 2 * math.pi, count)
+    spin = rng.uniform(0.0, math.radians(spin_deg), count)
+    lean = np.c_[np.cos(tilt / 2), -np.sin(tilt / 2) * np.sin(heading)]
+    lean = np.c_[lean, np.sin(tilt / 2) * np.cos(heading), np.zeros(count)]
+    turn = np.c_[np.cos(spin / 2), np.zeros((count, 2)), np.sin(spin / 2)]
+    return np.array([multiply(a, b) for a, b in zip(lean, turn, strict=True)])
+
+
+def random_scales(count, seed, low, high):
+    """count uniform scale factors from low to high."""
+    return np.random.default_rng([seed, 3]).uniform(low, high, count)
+
+
+def multiply(a, b):
+    """The quaternion product a b."""
+    w1, x1, y1, z1 = a
+    w2, x2, y2, z2 = b
+    return np.array(
+        [
+            w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+            w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+            w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2,
+        ]
+    )
 
 
 def rotation_matrix(q):
@@ -148,16 +166,17 @@ def rotation_matrix(q):
     )
 
 
-def corners(centre, q, size):
-    return np.asarray(centre, float) + size * UNIT_CUBE @ rotation_matrix(q).T
+def corners(centre, q, body):
+    return np.asarray(centre, float) + np.asarray(body, float) @ rotation_matrix(q).T
 
 
-def start_height(point, q, size, height, camera):
-    """The lowest centre height, from height up, at which the cube above
+def start_height(point, q, body, height, camera):
+    """The lowest origin height, from height up, at which the body above
     point is out of the camera's view."""
+    size = body_size([body])
     z = height
     for _ in range(MAX_RAISES):
-        if not in_view(camera, corners([point[0], point[1], z], q, size)).any():
+        if not in_view(camera, corners([point[0], point[1], z], q, body)).any():
             return z
         z += max(size, RAISE_STEP * z)
-    raise ValueError("the camera sees straight up, so no height starts a cube out of view")
+    raise ValueError("the camera sees straight up, so no height starts an object out of view")

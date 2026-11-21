@@ -1,4 +1,5 @@
-"""bin/surface, bin/scale, bin/drop, bin/preview and bin/lens: the steps
+"""bin/surface, bin/scale, bin/proxy, bin/holdout, bin/drop, bin/preview and
+bin/lens: the steps
 after the solve, run in headless Blender on the .blend bin/track wrote.
 Plain Python, no bpy."""
 
@@ -11,6 +12,9 @@ from blender_tools.runner import binary, host_path
 from .lengths import PRESETS, RECTANGLES
 
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
+DROP_RANGES = {"tilt": 180.0, "spin": 360.0}
+PROXY_MARGIN = 0.05
+HOLDOUT_SHAPES = ("box", "cylinder")
 PREVIEW_DEFAULTS = {"samples": 16, "percentage": 50}
 
 
@@ -129,11 +133,132 @@ def _scale_error(args):
 
 def _drop(parser):
     parser.description = (
-        "Drop rigid-body cubes onto the surface, bake their fall and set the "
-        "render up to lay them over the footage."
+        "Drop rigid bodies onto the surface, bake their fall against the surface, "
+        "the proxies and the holdouts, and set the render up to lay them over the "
+        "footage. Cubes unless --object or --collection names what to drop."
     )
     for key, value in DROP_DEFAULTS.items():
         parser.add_argument(f"--{key}", type=type(value), default=value, help=f"default {value}")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--object", metavar="NAME", help="drop copies of this object")
+    source.add_argument(
+        "--collection", metavar="NAME", help="drop copies of this collection's objects, mixed"
+    )
+    parser.add_argument(
+        "--from",
+        dest="source_file",
+        type=Path,
+        metavar="FILE",
+        help="take the object or collection from this .blend instead of the open one",
+    )
+    parser.add_argument(
+        "--tilt",
+        type=float,
+        default=DROP_RANGES["tilt"],
+        metavar="DEG",
+        help="tilt each body up to this far from upright, 0 to 180 (default 180)",
+    )
+    parser.add_argument(
+        "--spin",
+        type=float,
+        default=DROP_RANGES["spin"],
+        metavar="DEG",
+        help="turn each body up to this far about its own up axis, 0 to 360 (default 360)",
+    )
+    parser.add_argument(
+        "--scale",
+        type=_point,
+        default=[1.0, 1.0],
+        metavar="MIN,MAX",
+        help="scale each body by a random factor in this range (default 1,1)",
+    )
+
+
+def _drop_source(args):
+    path = args.pop("source_file")
+    named = {"object": args.pop("object"), "collection": args.pop("collection")}
+    kind = next((k for k, v in named.items() if v), None)
+    name = named.get(kind)
+    if kind is None:
+        if path:
+            return "--from goes with --object or --collection"
+        args["source"] = None
+        return None
+    args["source"] = {kind: name, "from": path.resolve() if path else None}
+    return None
+
+
+def _planes(text):
+    try:
+        return [int(v) for v in text.split(",") if v.strip()]
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"{text!r} is not plane numbers like 1,3") from e
+
+
+def _names(text):
+    return [v.strip() for v in text.split(",") if v.strip()]
+
+
+def _proxy(parser):
+    parser.description = (
+        "Build the proxy set: the surface cut to its outline as the floor, and the "
+        "ranked planes kept and the planes through named tracks as walls, each a "
+        "shadow catcher and a collider."
+    )
+    parser.add_argument(
+        "--planes",
+        type=_planes,
+        default=[],
+        metavar="N,M",
+        help="the ranked planes bin/surface --find printed to keep as walls",
+    )
+    parser.add_argument(
+        "--tracks",
+        type=_names,
+        action="append",
+        default=[],
+        metavar="NAME,NAME,...",
+        help="3 or more solved tracks on a wall Find did not rank; repeat for more walls",
+    )
+    parser.add_argument(
+        "--margin",
+        type=float,
+        default=PROXY_MARGIN,
+        help=f"grow each outline this far, in the scene's units (default {PROXY_MARGIN})",
+    )
+
+
+def _holdout(parser):
+    parser.description = (
+        "Mark a real object as a holdout: a box or a cylinder on the surface "
+        "that hides CG behind it, catches shadows and collides."
+    )
+    parser.add_argument("--frame", type=int, required=True, help="the frame the clicks are on")
+    parser.add_argument(
+        "--footprint",
+        nargs="+",
+        type=_point,
+        required=True,
+        metavar="X,Y",
+        help="in pixels from the frame's top left: a box's 3 corners (a rectangle) or 4 "
+        "(any quad), in order around it; a cylinder's centre and a rim point, or 3 rim points",
+    )
+    parser.add_argument("--height", type=float, help="its height in the scene's units")
+    parser.add_argument("--top-frame", type=int, help="a second frame the top edge is clicked on")
+    parser.add_argument(
+        "--top", type=_point, metavar="X,Y", help="a point on its near top edge on --top-frame"
+    )
+    parser.add_argument("--shape", choices=HOLDOUT_SHAPES, default="box", help="default box")
+    parser.add_argument("--name", help="replace the holdout of this name (default Holdout N)")
+
+
+def _holdout_error(args):
+    by_top = args["top_frame"] is not None or args["top"] is not None
+    if (args["height"] is not None) == by_top:
+        return "pass --height, or --top-frame and --top"
+    if by_top and (args["top_frame"] is None or args["top"] is None):
+        return "pass --top-frame and --top together"
+    return None
 
 
 def _preview(parser):
@@ -155,6 +280,8 @@ def _lens(parser):
 STEPS = {
     "surface": (_surface, ("report", "-surface.json")),
     "scale": (_scale, ("report", "-scale.json")),
+    "proxy": (_proxy, ("report", "-proxy.json")),
+    "holdout": (_holdout, ("report", "-holdout.json")),
     "drop": (_drop, ("report", "-drop.json")),
     "preview": (
         _preview,
@@ -195,6 +322,14 @@ def arguments(name, argv):
             args["length"] = args.pop("real")
         else:
             args.pop("real")
+    if name == "holdout":
+        error = _holdout_error(args)
+        if error:
+            parser.error(error)
+    if name == "drop":
+        error = _drop_source(args)
+        if error:
+            parser.error(error)
     blend = args.pop("blend").resolve()
     if "out" in args:
         args["out"] = (args["out"] or blend.with_name(f"{blend.stem}-{name}")).resolve()
@@ -208,6 +343,9 @@ def job(name, blend, args, blender):
     folder.mkdir(parents=True, exist_ok=True)
     files = {kind: folder / (blend.stem + ext) for kind, ext in STEPS[name][1:]}
     spec = {"command": name, **args}
+    source = spec.get("source")
+    if source and source["from"]:
+        spec["source"] = {**source, "from": host_path(source["from"], blender)}
     spec.update({kind: host_path(path, blender) for kind, path in files.items()})
     return spec, files
 

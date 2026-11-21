@@ -5,7 +5,9 @@ import json
 import bpy
 import numpy as np
 
-from .placement import Lens
+from blender_tools.lens_maps import clip_lens
+
+from . import plane, rays
 
 ROLE_KEY = "tracksolve_role"
 SURFACE_KEY = "tracksolve_surface"
@@ -13,9 +15,15 @@ FOUND_KEY = "tracksolve_found"
 SCALE_KEY = "tracksolve_scale"
 POINTS_KEY = "tracksolve_points"
 DROP_KEY = "tracksolve_drop"
+PROXY_KEY = "tracksolve_proxies"
+HOLDOUT_KEY = "tracksolve_holdouts"
+COLLISION_KEY = "tracksolve_collision"
 ORIGIN = "origin"
 SURFACE = "surface"
-CUBE = "cube"
+DROPPED = "dropped"
+DROPPED_BEFORE = "cube"
+PROXY = "proxy"
+HOLDOUT = "holdout"
 RENDER = "render"
 
 
@@ -142,10 +150,48 @@ def camera_matrices(cam, clip):
     return {f: parent @ own @ m for f, m in reconstructed_cameras(clip).items()}
 
 
-def lens(clip):
-    """The clip camera's focal length and principal point in pixels."""
-    tc = clip.tracking.camera
-    return Lens(tc.focal_length_pixels, tuple(tc.principal_point_pixels), tuple(clip.size))
+def scale_factor(scene):
+    """Scene units per solve unit: the scale's factor, or 1 without one."""
+    scale = stored(scene, SCALE_KEY)
+    return scale["factor"] if scale else 1.0
+
+
+def scene_matrix(scene):
+    """The 4x4 matrix from the solve's space to the scene."""
+    surface = stored(scene, SURFACE_KEY)
+    matrix = np.array(surface["measured"]["matrix"]) if surface else np.eye(4)
+    return plane.scaled(matrix, scale_factor(scene))
+
+
+def surface_axes(measured):
+    """(centroid, axes) of the surface in the solve's space: axes rows are
+    the surface's X, Y and its normal toward the cameras."""
+    matrix = np.array(measured["matrix"])
+    axes = matrix[:3, :3]
+    return -axes.T @ matrix[:3, 3], axes
+
+
+def cast_on_surface(scene, clip, frame, pixels):
+    """The points in the solve's space where the rays through pixels on
+    frame, origin bottom left, meet the surface. Refuses with ValueError
+    when there is no surface, the frame has no solved camera or a ray
+    misses the surface."""
+    surface = stored(scene, SURFACE_KEY)
+    if not surface:
+        raise ValueError("Set the surface first: a clicked point is cast onto it")
+    cameras = reconstructed_cameras(clip)
+    if frame not in cameras:
+        raise ValueError(f"frame {frame} has no solved camera")
+    centroid, axes = surface_axes(surface["measured"])
+    lens = clip_lens(clip)
+    hits = []
+    for pixel in pixels:
+        hit = rays.cast(cameras[frame], lens, pixel, centroid, axes[2])
+        if hit is None:
+            shown = ", ".join(f"{v:.0f}" for v in pixel)
+            raise ValueError(f"the point at {shown} on frame {frame} is not on the surface")
+        hits.append(hit)
+    return np.array(hits)
 
 
 def solved_points(scene, clip):

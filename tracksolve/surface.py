@@ -13,7 +13,7 @@ from mathutils.geometry import convex_hull_2d
 
 from blender_tools.lens_maps import clip_lens
 
-from . import lengths, plane, rays, rectangle
+from . import layout, lengths, plane, rectangle
 from .drop import clear_drop
 from .scene import (
     FOUND_KEY,
@@ -24,19 +24,21 @@ from .scene import (
     SURFACE_KEY,
     camera_matrices,
     camera_refusal,
+    cast_on_surface,
     reconstructed_cameras,
+    scene_matrix,
     sightings,
     solved_points,
     solver_camera,
     store,
     stored,
+    surface_axes,
     tag,
     tagged,
 )
 
 METRES = "metres"
 SOLVE_UNITS = "solve units"
-PLANE_COLOUR = (0.25, 0.65, 1.0, 0.35)
 BAND = 0.3
 CUT_POINTS = 3
 CUT_SHARE = 0.05
@@ -377,37 +379,6 @@ def set_scale(scene, clip, names, length):
     return orient(scene, clip)["scale"]
 
 
-def surface_axes(measured):
-    """(centroid, axes) of the surface in the solve's space: axes rows are
-    the surface's X, Y and its normal toward the cameras."""
-    matrix = np.array(measured["matrix"])
-    axes = matrix[:3, :3]
-    return -axes.T @ matrix[:3, 3], axes
-
-
-def cast_on_surface(scene, clip, frame, pixels):
-    """The points in the solve's space where the rays through pixels on
-    frame, origin bottom left, meet the surface. Refuses with ValueError
-    when there is no surface, the frame has no solved camera or a ray
-    misses the surface."""
-    surface = stored(scene, SURFACE_KEY)
-    if not surface:
-        raise ValueError("Set the surface first: a clicked point is cast onto it")
-    cameras = reconstructed_cameras(clip)
-    if frame not in cameras:
-        raise ValueError(f"frame {frame} has no solved camera")
-    centroid, axes = surface_axes(surface["measured"])
-    lens = clip_lens(clip)
-    hits = []
-    for pixel in pixels:
-        hit = rays.cast(cameras[frame], lens, pixel, centroid, axes[2])
-        if hit is None:
-            shown = ", ".join(f"{v:.0f}" for v in pixel)
-            raise ValueError(f"the point at {shown} on frame {frame} is not on the surface")
-        hits.append(hit)
-    return np.array(hits)
-
-
 def clicked_refusal(scene, clip, length):
     reason = camera_refusal(scene, clip)
     if reason:
@@ -464,14 +435,6 @@ def _clicked(scene, clip, frame, pixels, length, preset, corners):
     return record
 
 
-def scene_matrix(scene):
-    """The 4x4 matrix from the solve's space to the scene."""
-    surface = stored(scene, SURFACE_KEY)
-    scale = stored(scene, SCALE_KEY)
-    matrix = np.array(surface["measured"]["matrix"]) if surface else np.eye(4)
-    return plane.scaled(matrix, scale["factor"] if scale else 1.0)
-
-
 def _origin(scene, cam):
     found = tagged(ORIGIN)
     if found:
@@ -484,35 +447,6 @@ def _origin(scene, cam):
         cam.parent = origin
         cam.matrix_parent_inverse.identity()
     return origin
-
-
-def _plane_material():
-    found = tagged(SURFACE, bpy.data.materials)
-    if found:
-        return found[0]
-    mat = tag(bpy.data.materials.new("Surface"), SURFACE)
-    mat.diffuse_color = PLANE_COLOUR
-    return mat
-
-
-def _surface_plane(scene, rectangle):
-    """The one mesh plane on Z = 0 that stands in for the real surface."""
-    x0, x1, y0, y1 = rectangle
-    found = tagged(SURFACE)
-    if found:
-        obj = found[0]
-        obj.data.clear_geometry()
-    else:
-        obj = tag(bpy.data.objects.new("Surface", bpy.data.meshes.new("Surface")), SURFACE)
-        scene.collection.objects.link(obj)
-        obj.data.materials.append(_plane_material())
-        obj.is_shadow_catcher = True
-        obj.show_wire = True
-        obj.show_transparent = True
-    obj.data.from_pydata([(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)], [], [(0, 1, 2, 3)])
-    obj.data.update()
-    obj.matrix_world.identity()
-    return obj
 
 
 def _height_summary(frames, values):
@@ -620,8 +554,8 @@ def _surface_report(scene, cam, clip, measured):
 
 
 def orient(scene, clip):
-    """Build the parent and the surface plane from what the steps stored,
-    and refresh the surface's report in the scene's units.
+    """Build the parent, the surface plane, the proxies and the holdouts
+    from what the steps stored, and refresh the surface's report in the scene's units.
 
     Returns {"surface": report or None, "scale": report or None}.
     """
@@ -637,21 +571,20 @@ def orient(scene, clip):
     bpy.context.view_layer.update()
     surface = stored(scene, SURFACE_KEY)
     if surface:
-        factor = scale["factor"] if scale else 1.0
-        rectangle = [v * factor for v in surface["measured"]["rectangle"]]
-        _surface_plane(scene, rectangle)
         surface.update(_surface_report(scene, cam, clip, surface["measured"]))
         store(scene, SURFACE_KEY, surface)
+    layout.rebuild(scene, clip)
     return {"surface": surface, "scale": scale}
 
 
 def clear_setup(scene):
-    """Remove the surface, the scale, the parent and the drop, as a new
-    solve makes them wrong."""
+    """Remove the surface, the scale, the parent, the layout and the drop,
+    as a new solve makes them wrong."""
     keys = (SURFACE_KEY, SCALE_KEY, FOUND_KEY, POINTS_KEY)
     if not any(stored(scene, k) for k in keys) and not tagged(ORIGIN):
         return
     clear_drop(scene)
+    layout.clear_layout(scene)
     for obj in tagged(ORIGIN) + tagged(SURFACE):
         data = obj.data
         bpy.data.objects.remove(obj)

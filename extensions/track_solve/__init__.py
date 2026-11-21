@@ -10,19 +10,33 @@ from blender_tools import plate as plates
 
 from .tracksolve import track_clip
 from .tracksolve.densify import densify, densify_refusal
-from .tracksolve.drop import drop_cubes, drop_refusal
+from .tracksolve.drop import drop_objects, drop_refusal
 from .tracksolve.insert import compositor, insert_refusal, load_insert
+from .tracksolve.layout import (
+    add_holdout,
+    clear_proxies,
+    holdout_names,
+    holdout_refusal,
+    holdout_report,
+    proxy_refusal,
+    proxy_report,
+    remove_holdout,
+    set_proxies,
+)
 from .tracksolve.lengths import PRESETS, RECTANGLES
 from .tracksolve.pipeline import REPORT_KEY
 from .tracksolve.planar import DEFAULT_NAME, inserts, planar_refusal, planar_track
 from .tracksolve.planar import stored as planar_stored
-from .tracksolve.scene import DROP_KEY, FOUND_KEY, SCALE_KEY, SURFACE_KEY, stored
+from .tracksolve.plane import MAX_PLANES
+from .tracksolve.scene import DROP_KEY, FOUND_KEY, PROXY_KEY, SCALE_KEY, SURFACE_KEY, stored
 from .tracksolve.summary import (
     densify_lines,
     drop_lines,
     found_lines,
+    holdout_lines,
     planar_lines,
     plane_line,
+    proxy_lines,
     scale_lines,
     surface_lines,
 )
@@ -417,8 +431,15 @@ class TRACKSOLVE_OT_click_scale(bpy.types.Operator):
         )
 
 
+def _drop_source(settings):
+    if settings.drop_source == "cubes":
+        return None
+    path = bpy.path.abspath(settings.drop_file) if settings.drop_file else None
+    return {settings.drop_source: settings.drop_name, "from": path}
+
+
 class TRACKSOLVE_OT_drop_cubes(bpy.types.Operator):
-    """Drop rigid-body cubes onto the surface, bake their fall and set up the render"""
+    """Drop rigid bodies onto the surface, bake their fall among the proxies and holdouts"""
 
     bl_idname = "tracksolve.drop_cubes"
     bl_label = "Drop Cubes"
@@ -436,16 +457,266 @@ class TRACKSOLVE_OT_drop_cubes(bpy.types.Operator):
             self,
             context,
             lambda: drop_lines(
-                drop_cubes(
+                drop_objects(
                     context.scene,
                     _clip(context),
                     s.drop_count,
                     s.drop_size,
                     s.drop_height,
                     s.drop_seed,
+                    _drop_source(s),
+                    s.drop_tilt,
+                    s.drop_spin,
+                    tuple(s.drop_scale),
                 )
             ),
         )
+
+
+def _kept_planes(context):
+    s = context.scene.tracksolve
+    found = stored(context.scene, FOUND_KEY) or {}
+    count = len(found.get("planes", []))
+    return [i + 1 for i in range(count) if s.layout_keep[i] and i != found.get("pick")]
+
+
+def _wall_tracks(context):
+    if not context.scene.tracksolve.layout_selected:
+        return []
+    return [selected_tracks(_clip(context))]
+
+
+class TRACKSOLVE_OT_set_proxies(bpy.types.Operator):
+    """Cut the surface plane to its outline and add the kept planes as walls that catch shadows"""
+
+    bl_idname = "tracksolve.set_proxies"
+    bl_label = "Set Proxies"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        reason = _solved_refusal(context)
+        if reason is None:
+            s = context.scene.tracksolve
+            reason = proxy_refusal(
+                context.scene,
+                _clip(context),
+                _kept_planes(context),
+                s.layout_margin,
+                _wall_tracks(context),
+            )
+        return _allowed(cls, reason)
+
+    def execute(self, context):
+        s = context.scene.tracksolve
+        return _run(
+            self,
+            context,
+            lambda: proxy_lines(
+                set_proxies(
+                    context.scene,
+                    _clip(context),
+                    _kept_planes(context),
+                    s.layout_margin,
+                    _wall_tracks(context),
+                )
+            ),
+        )
+
+
+class TRACKSOLVE_OT_clear_proxies(bpy.types.Operator):
+    """Remove the walls and give the surface plane back the rectangle around the surface"""
+
+    bl_idname = "tracksolve.clear_proxies"
+    bl_label = "Clear Proxies"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        reason = _solved_refusal(context)
+        if reason is None and not stored(context.scene, PROXY_KEY):
+            reason = "There is no proxy set"
+        return _allowed(cls, reason)
+
+    def execute(self, context):
+        return _run(
+            self, context, lambda: proxy_lines(clear_proxies(context.scene, _clip(context)))
+        )
+
+
+HOLDOUT_CLICKS = {"rectangle": 3, "quad": 4, "cylinder": 2}
+
+
+def _footprint_prompt(kind, n):
+    if kind == "cylinder":
+        return "the centre of its footprint" if n == 1 else "a point on its footprint's rim"
+    return f"corner {n} of {HOLDOUT_CLICKS[kind]} of its footprint, in order around it"
+
+
+def _holdout_shape(settings):
+    return "cylinder" if settings.holdout_footprint == "cylinder" else "box"
+
+
+def _typed_height(settings):
+    return settings.holdout_height if settings.holdout_height > 0 else None
+
+
+class TRACKSOLVE_OT_add_holdout(bpy.types.Operator):
+    """Click a real object's footprint, then its top edge; CG behind it is hidden"""
+
+    bl_idname = "tracksolve.add_holdout"
+    bl_label = "Add Holdout"
+    bl_options = {"REGISTER", "UNDO"}
+
+    frame: bpy.props.IntProperty(
+        name="Frame", description="The clip frame the footprint is on", options={"SKIP_SAVE"}
+    )
+    points: bpy.props.CollectionProperty(
+        type=TRACKSOLVE_point,
+        name="Footprint",
+        description="The footprint clicks, in pixels from the bottom left",
+        options={"SKIP_SAVE"},
+    )
+    top_frame: bpy.props.IntProperty(
+        name="Top Frame", description="The frame the top edge is clicked on", options={"SKIP_SAVE"}
+    )
+    top: bpy.props.FloatVectorProperty(
+        name="Top",
+        description="The top edge click in pixels from the bottom left",
+        size=2,
+        options={"SKIP_SAVE"},
+    )
+
+    @classmethod
+    def poll(cls, context):
+        reason = _solved_refusal(context)
+        if reason is None:
+            s = context.scene.tracksolve
+            frame = context.scene.frame_current
+            height = _typed_height(s)
+            reason = holdout_refusal(
+                context.scene,
+                _clip(context),
+                frame,
+                None,
+                _holdout_shape(s),
+                height,
+                None if height else (frame, None),
+            )
+        return _allowed(cls, reason)
+
+    def invoke(self, context, event):
+        self.area = context.area
+        self.region = next(r for r in self.area.regions if r.type == "WINDOW")
+        self.space = context.space_data
+        self.pivot = self.space.pivot_point
+        self.space.pivot_point = "CURSOR"
+        self.needed = HOLDOUT_CLICKS[context.scene.tracksolve.holdout_footprint]
+        self.points.clear()
+        self.top_frame = 0
+        self.drawn = []
+        self.handler = bpy.types.SpaceClipEditor.draw_handler_add(
+            _draw_corners, (self.drawn, self.region), "WINDOW", "POST_PIXEL"
+        )
+        context.window_manager.modal_handler_add(self)
+        self._prompt(context)
+        return {"RUNNING_MODAL"}
+
+    def _prompt(self, context):
+        s = context.scene.tracksolve
+        n = len(self.points) + 1
+        if n <= self.needed:
+            text = f"Holdout: click {_footprint_prompt(s.holdout_footprint, n)}"
+        else:
+            text = (
+                f"Holdout: go to another frame and click the object's near top edge "
+                f"(footprint on frame {self.frame})"
+            )
+        self.area.header_text_set(f"{text}. Esc cancels")
+        self.area.tag_redraw()
+
+    def _over_footage(self, event):
+        r = self.region
+        return r.x <= event.mouse_x < r.x + r.width and r.y <= event.mouse_y < r.y + r.height
+
+    def _click(self, context):
+        with context.temp_override(area=self.area, region=self.region):
+            bpy.ops.clip.cursor_set("INVOKE_DEFAULT")
+        u, v = self.space.cursor_location
+        width, height = self.space.clip.size
+        return (u, v), (u * width, v * height)
+
+    def _end(self, context, result):
+        self.space.pivot_point = self.pivot
+        bpy.types.SpaceClipEditor.draw_handler_remove(self.handler, "WINDOW")
+        self.area.header_text_set(None)
+        self.area.tag_redraw()
+        return result
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+            return self._end(context, {"CANCELLED"})
+        if event.type != "LEFTMOUSE" or event.value != "PRESS" or not self._over_footage(event):
+            return {"PASS_THROUGH"}
+        view, pixel = self._click(context)
+        frame = self.space.clip_user.frame_current
+        if len(self.points) < self.needed:
+            if self.points and frame != self.frame:
+                self.points.clear()
+                self.drawn.clear()
+            self.frame = frame
+            self.points.add().co = pixel
+            self.drawn.append(view)
+            if len(self.points) < self.needed or _typed_height(context.scene.tracksolve) is None:
+                self._prompt(context)
+                return {"RUNNING_MODAL"}
+        else:
+            self.top_frame = frame
+            self.top = pixel
+        return self._end(context, self.execute(context))
+
+    def execute(self, context):
+        s = context.scene.tracksolve
+        pixels = [tuple(p.co) for p in self.points]
+        height = _typed_height(s)
+        top = None if height else (self.top_frame, tuple(self.top))
+        return _run(
+            self,
+            context,
+            lambda: holdout_lines(
+                add_holdout(
+                    context.scene,
+                    _clip(context),
+                    self.frame,
+                    pixels,
+                    _holdout_shape(s),
+                    height,
+                    top,
+                    s.holdout_name or None,
+                )
+            ),
+        )
+
+
+class TRACKSOLVE_OT_remove_holdout(bpy.types.Operator):
+    """Remove this holdout"""
+
+    bl_idname = "tracksolve.remove_holdout"
+    bl_label = "Remove Holdout"
+    bl_options = {"REGISTER", "UNDO"}
+
+    name: bpy.props.StringProperty(options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return _allowed(cls, _solved_refusal(context))
+
+    def execute(self, context):
+        def step():
+            remove_holdout(context.scene, _clip(context), self.name)
+            return [f"Removed {self.name}"]
+
+        return _run(self, context, step)
 
 
 def _draw_corners(points, region):
@@ -630,21 +901,100 @@ class TRACKSOLVE_settings(bpy.types.PropertyGroup):
         default=False,
     )
     drop_count: bpy.props.IntProperty(
-        name="Count", description="How many cubes to drop", default=12, min=1, max=200
+        name="Count", description="How many bodies to drop", default=12, min=1, max=200
     )
     drop_size: bpy.props.FloatProperty(
         name="Cube Size", description="The cubes' edge length", default=0.1, min=0.001, precision=3
     )
     drop_height: bpy.props.FloatProperty(
         name="Drop Height",
-        description="The least height above the surface the cubes start from. "
+        description="The least height above the surface the bodies start from. "
         "They start higher when needed to be above the top of the frame",
         default=0.5,
         min=0.0,
         precision=3,
     )
     drop_seed: bpy.props.IntProperty(
-        name="Seed", description="Changes where the cubes land and how they turn", default=1, min=0
+        name="Seed", description="Changes where the bodies land and how they turn", default=1, min=0
+    )
+    drop_source: bpy.props.EnumProperty(
+        name="Drop",
+        description="What to drop",
+        items=[
+            ("cubes", "Cubes", "Cubes of the cube size"),
+            ("object", "Object", "Copies of one object"),
+            ("collection", "Collection", "Copies of a collection's objects, mixed"),
+        ],
+        default="cubes",
+    )
+    drop_name: bpy.props.StringProperty(
+        name="Name", description="The object or collection to drop copies of"
+    )
+    drop_file: bpy.props.StringProperty(
+        name="From File",
+        description="A .blend to take the object or collection from. Empty takes it from this file",
+        subtype="FILE_PATH",
+    )
+    drop_tilt: bpy.props.FloatProperty(
+        name="Tilt",
+        description="Tilt each body up to this many degrees from upright",
+        default=180.0,
+        min=0.0,
+        max=180.0,
+    )
+    drop_spin: bpy.props.FloatProperty(
+        name="Spin",
+        description="Turn each body up to this many degrees about its own up axis",
+        default=360.0,
+        min=0.0,
+        max=360.0,
+    )
+    drop_scale: bpy.props.FloatVectorProperty(
+        name="Scale",
+        description="Scale each body by a random factor from the first to the second",
+        size=2,
+        default=(1.0, 1.0),
+        min=0.001,
+        precision=2,
+    )
+    layout_keep: bpy.props.BoolVectorProperty(
+        name="Keep",
+        description="Keep this found plane as a wall proxy",
+        size=MAX_PLANES,
+    )
+    layout_selected: bpy.props.BoolProperty(
+        name="Selected Tracks as a Wall",
+        description="Also build a wall through the selected tracks, for a wall Find did not rank",
+        default=False,
+    )
+    layout_margin: bpy.props.FloatProperty(
+        name="Margin",
+        description="Grow each proxy's outline this far",
+        default=0.05,
+        min=0.0,
+        precision=3,
+    )
+    holdout_footprint: bpy.props.EnumProperty(
+        name="Footprint",
+        description="How the object's footprint on the surface is clicked",
+        items=[
+            ("rectangle", "Rectangle", "3 corners; the 4th completes a rectangle"),
+            ("quad", "Quad", "4 corners of any 4-sided footprint"),
+            ("cylinder", "Cylinder", "The centre and a point on the rim"),
+        ],
+        default="rectangle",
+    )
+    holdout_height: bpy.props.FloatProperty(
+        name="Height",
+        description="The object's height. 0 asks for a click on its top edge on another frame",
+        default=0.0,
+        min=0.0,
+        precision=3,
+    )
+    holdout_name: bpy.props.StringProperty(
+        name="Name",
+        description="The holdout's name. A holdout of the same name is replaced. "
+        "Empty names it Holdout N",
     )
     planar_name: bpy.props.StringProperty(
         name="Name",
@@ -844,19 +1194,79 @@ class TRACKSOLVE_PT_scale(_Section, bpy.types.Panel):
             _result(layout, context, ["Distances are in solve units until the scale is set"])
 
 
+def _unit(scene):
+    return "m" if units(scene) == "metres" else "solve units"
+
+
+class TRACKSOLVE_PT_layout(_Section, bpy.types.Panel):
+    bl_label = "Layout"
+
+    def draw(self, context):
+        layout = self.layout
+        s = context.scene.tracksolve
+        unit = _unit(context.scene)
+        found = stored(context.scene, FOUND_KEY)
+        if found and "planes" in found:
+            layout.label(text="Keep as walls")
+            col = layout.column(align=True)
+            for i, plane in enumerate(found["planes"]):
+                row = col.row()
+                row.enabled = i != found["pick"]
+                row.prop(s, "layout_keep", index=i, text=plane_line(i, plane).strip())
+        layout.prop(s, "layout_selected")
+        layout.prop(s, "layout_margin", text=f"Margin ({unit})")
+        row = layout.row(align=True)
+        row.operator(TRACKSOLVE_OT_set_proxies.bl_idname, icon="MOD_SOLIDIFY")
+        row.operator(TRACKSOLVE_OT_clear_proxies.bl_idname, icon="X")
+        proxies = proxy_report(context.scene) if stored(context.scene, PROXY_KEY) else None
+        if proxies:
+            _result(layout, context, proxy_lines(proxies))
+        layout.separator()
+        layout.row().prop(s, "holdout_footprint", expand=True)
+        col = layout.column(align=True)
+        col.prop(s, "holdout_height", text=f"Height ({unit})")
+        col.prop(s, "holdout_name")
+        layout.operator(TRACKSOLVE_OT_add_holdout.bl_idname, icon="MOD_MASK")
+        names = holdout_names(context.scene)
+        if names:
+            box = layout.box()
+            for name in names:
+                row = box.row()
+                row.label(text=holdout_lines(holdout_report(context.scene, name))[0])
+                op = row.operator(TRACKSOLVE_OT_remove_holdout.bl_idname, text="", icon="X")
+                op.name = name
+
+
 class TRACKSOLVE_PT_drop(_Section, bpy.types.Panel):
     bl_label = "Drop"
 
     def draw(self, context):
         layout = self.layout
         s = context.scene.tracksolve
-        unit = "m" if units(context.scene) == "metres" else "solve units"
+        unit = _unit(context.scene)
+        layout.row().prop(s, "drop_source", expand=True)
+        if s.drop_source != "cubes":
+            col = layout.column(align=True)
+            col.prop(s, "drop_file")
+            if s.drop_file:
+                col.prop(s, "drop_name")
+            else:
+                data = "objects" if s.drop_source == "object" else "collections"
+                col.prop_search(s, "drop_name", bpy.data, data)
         col = layout.column(align=True)
         col.prop(s, "drop_count")
         col.prop(s, "drop_size", text=f"Cube Size ({unit})")
         col.prop(s, "drop_height", text=f"Drop Height ({unit})")
         col.prop(s, "drop_seed")
-        layout.operator(TRACKSOLVE_OT_drop_cubes.bl_idname, icon="RIGID_BODY")
+        col = layout.column(align=True)
+        col.prop(s, "drop_tilt", text="Tilt (deg)")
+        col.prop(s, "drop_spin", text="Spin (deg)")
+        col.prop(s, "drop_scale", text="Scale")
+        layout.operator(
+            TRACKSOLVE_OT_drop_cubes.bl_idname,
+            text="Drop Cubes" if s.drop_source == "cubes" else "Drop",
+            icon="RIGID_BODY",
+        )
         drop = stored(context.scene, DROP_KEY)
         if drop:
             _result(layout, context, drop_lines(drop))
@@ -893,12 +1303,17 @@ classes = (
     TRACKSOLVE_OT_set_scale,
     TRACKSOLVE_OT_click_scale,
     TRACKSOLVE_OT_drop_cubes,
+    TRACKSOLVE_OT_set_proxies,
+    TRACKSOLVE_OT_clear_proxies,
+    TRACKSOLVE_OT_add_holdout,
+    TRACKSOLVE_OT_remove_holdout,
     TRACKSOLVE_OT_pick_corners,
     TRACKSOLVE_OT_planar_track,
     TRACKSOLVE_PT_auto_track,
     TRACKSOLVE_PT_track,
     TRACKSOLVE_PT_surface,
     TRACKSOLVE_PT_scale,
+    TRACKSOLVE_PT_layout,
     TRACKSOLVE_PT_drop,
     TRACKSOLVE_PT_planar,
 )

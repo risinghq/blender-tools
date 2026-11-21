@@ -16,8 +16,9 @@ from .scene import (
     reconstructed_cameras,
     store,
     stored,
+    surface_axes,
 )
-from .surface import set_surface, surface_axes
+from .surface import set_surface
 from .tracks import crowded, live_at, live_frames, pixel
 
 OPTIONS = {"detect_every": 4, "detect_threshold": 0.01, "min_distance": 12, "margin": 16}

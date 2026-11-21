@@ -23,6 +23,8 @@ COEFFICIENTS = {
 NEWTON_STEPS = 30
 NEWTON_TOLERANCE = 1e-12
 JACOBIAN_STEP = 1e-7
+SHOWN_DEPTH = 1e-9
+SHOWN_ROUND_TRIP = 1e-6
 
 
 def _polynomial(x, y, c):
@@ -79,6 +81,13 @@ def _solve(function, target):
     miss = np.abs(function(z) - target).max(axis=1)
     z[~(miss < 1e-9)] = np.nan
     return z
+
+
+def _in_camera(camera, points):
+    """X and Y of world points in camera's frame, and their depths."""
+    world = np.c_[np.asarray(points, float).reshape(-1, 3), np.ones(len(points))]
+    local = world @ np.linalg.inv(np.asarray(camera, float)).T
+    return local[:, :2], -local[:, 2]
 
 
 @dataclass(frozen=True)
@@ -146,10 +155,21 @@ class Lens:
     def project(self, camera, points):
         """Distorted pixel positions of world points (N x 3) seen by camera,
         a 4x4 world matrix looking down -Z with +Y up, and their depths."""
-        world = np.c_[np.asarray(points, float).reshape(-1, 3), np.ones(len(points))]
-        local = world @ np.linalg.inv(np.asarray(camera, float)).T
-        depth = -local[:, 2]
-        return self.to_pixels(local[:, :2] / depth[:, None]), depth
+        local, depth = _in_camera(camera, points)
+        return self.to_pixels(local / depth[:, None]), depth
+
+    def shown(self, camera, points):
+        """Distorted pixel positions of world points seen by camera, and a
+        mask of the points the image shows there: in front of the camera,
+        and not folded back into the frame by the distortion past the
+        lens's edge."""
+        local, depth = _in_camera(camera, points)
+        ahead = depth > SHOWN_DEPTH
+        flat = local / np.where(ahead, depth, 1.0)[:, None]
+        pixels = self.to_pixels(flat)
+        with np.errstate(invalid="ignore"):
+            back = np.abs(self.to_normalised(pixels) - flat).max(axis=1) < SHOWN_ROUND_TRIP
+        return pixels, ahead & back
 
     def report(self, sensor_width_mm):
         return {

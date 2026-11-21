@@ -21,9 +21,9 @@ clicked points a known length apart, and reports the camera's height above the
 surface. It stands planes and boxes in for the real floor, walls and objects,
 then drops cubes or any objects among them as rigid bodies and renders them over
 the footage: real objects hide them and catch their shadows. It lights them as
-the room was lit, from shadows and a white sheet clicked on the footage. It also
-pins an image or a video to a flat thing in the footage, such as a phone or
-monitor screen.
+the room was lit: from the room the footage shows, or from hard shadows, at the
+level of a white sheet clicked on the footage. It also pins an image or a video
+to a flat thing in the footage, such as a phone or monitor screen.
 
 ## Install
 

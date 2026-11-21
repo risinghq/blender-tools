@@ -19,23 +19,23 @@ package, `blender_tools`.
 
 `blender_tools` modules:
 
-| Module                                       | bpy | Role                                                                                                                                |
-| -------------------------------------------- | --- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| [`runner`](../blender_tools/runner.py)       | no  | Finds Blender and runs a script or module in it: on this host, in the Windows Blender from WSL, or on a fleet host. `bin/blender`.  |
-| [`session`](../blender_tools/session.py)     | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                              |
-| [`job`](../blender_tools/job.py)             | no  | One step a shell command hands to Blender, its report, and the refusal rule.                                                        |
-| [`report`](../blender_tools/report.py)       | no  | Writes a report JSON.                                                                                                               |
-| [`sheet`](../blender_tools/sheet.py)         | yes | Contact sheets of rendered or drawn frames, the clip through a compositor group as images, and H.264 previews.                      |
-| [`grid`](../blender_tools/grid.py)           | yes | A numbered grid image, packed into the file: the default insert. Its numbers show which way is up.                                  |
-| [`window`](../blender_tools/window.py)       | yes | Finds and fills areas of a window, scrolls a region and takes a screenshot.                                                         |
-| [`fixtures`](../blender_tools/fixtures.py)   | yes | Renders the synthetic test clips and their truth: the solve set, the shutter set, the planar set's screen corners, and the lit set. |
-| [`lens`](../blender_tools/lens.py)           | no  | Blender's four distortion models as libmv applies them, projection through them, the overscan canvas and the ST-maps.               |
-| [`lens_maps`](../blender_tools/lens_maps.py) | yes | Reads a clip's lens, writes its ST-maps as float EXR and undistorts its image sequence. `bin/lens`.                                 |
-| [`ingest`](../blender_tools/ingest.py)       | no  | `bin/ingest`: footage to a plate, with ffprobe and ffmpeg.                                                                          |
-| [`plate`](../blender_tools/plate.py)         | no  | Reads a plate and what a solve takes from it: rate, first frame, start focal.                                                       |
-| [`footage`](../blender_tools/footage.py)     | yes | Reads a plate's frames as scene-linear arrays from their colour space, and writes float panoramas as EXR.                           |
-| [`panorama`](../blender_tools/panorama.py)   | no  | Equirectangular panoramas as Blender's Environment Texture reads them: each pixel's direction and solid angle.                      |
-| [`install`](../blender_tools/install.py)     | no  | `bin/install`: adds the built repository to a Blender and installs or updates its extensions.                                       |
+| Module                                       | bpy | Role                                                                                                                                                                             |
+| -------------------------------------------- | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`runner`](../blender_tools/runner.py)       | no  | Finds Blender and runs a script or module in it: on this host, in the Windows Blender from WSL, or on a fleet host. `bin/blender`.                                               |
+| [`session`](../blender_tools/session.py)     | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                                                                           |
+| [`job`](../blender_tools/job.py)             | no  | One step a shell command hands to Blender, its report, and the refusal rule.                                                                                                     |
+| [`report`](../blender_tools/report.py)       | no  | Writes a report JSON.                                                                                                                                                            |
+| [`sheet`](../blender_tools/sheet.py)         | yes | Contact sheets of rendered or drawn frames, the clip through a compositor group as images, and H.264 previews.                                                                   |
+| [`grid`](../blender_tools/grid.py)           | yes | A numbered grid image, packed into the file: the default insert. Its numbers show which way is up.                                                                               |
+| [`window`](../blender_tools/window.py)       | yes | Finds and fills areas of a window, scrolls a region and takes a screenshot.                                                                                                      |
+| [`fixtures`](../blender_tools/fixtures.py)   | yes | Renders the synthetic test clips and their truth: the solve set, the shutter set, the planar set's screen corners, the lit set, and the room set.                                |
+| [`lens`](../blender_tools/lens.py)           | no  | Blender's four distortion models as libmv applies them, projection through them, the overscan canvas and the ST-maps.                                                            |
+| [`lens_maps`](../blender_tools/lens_maps.py) | yes | Reads a clip's lens, writes its ST-maps as float EXR and undistorts its image sequence. `bin/lens`.                                                                              |
+| [`ingest`](../blender_tools/ingest.py)       | no  | `bin/ingest`: footage to a plate, with ffprobe and ffmpeg.                                                                                                                       |
+| [`plate`](../blender_tools/plate.py)         | no  | Reads a plate and what a solve takes from it: rate, first frame, start focal.                                                                                                    |
+| [`footage`](../blender_tools/footage.py)     | yes | Reads a plate's frames as scene-linear arrays from their colour space, turns scene-linear to sRGB, and writes float panoramas as EXR with an alpha.                              |
+| [`panorama`](../blender_tools/panorama.py)   | no  | Equirectangular panoramas as Blender's Environment Texture reads them: each pixel's direction and solid angle, the fill of unseen directions, irradiance, and the brightest cap. |
+| [`install`](../blender_tools/install.py)     | no  | `bin/install`: adds the built repository to a Blender and installs or updates its extensions.                                                                                    |
 
 ## Running Blender
 
@@ -133,12 +133,13 @@ user's preferences or extensions.
    `conftest.blender_binary()`, which skips without one. The rendered clips come
    from the `clips` fixture, the shaking clips from `shutter_clips`, the screen
    clips from `planar_clips`, the ground clip's path under a known sun and point
-   light from `lit_clips`, and the solved ground and motion clips from `ground`
-   and `motion`. `planar` keeps the screen in view, and `planar_pan` turns away
-   from it and back. `planar_clip` is `planar`. A test of a step after the solve
-   that must give the same numbers on every run gives its clip the solve of the
-   truth's cameras with `tests/blender/truth_solve.py`: the camera solve is not
-   repeatable (see Solving).
+   light from `lit_clips`, the room clip from `room_clip`, and the solved ground
+   and motion clips from `ground` and `motion`. `planar` keeps the screen in
+   view, and `planar_pan` turns away from it and back. `planar_clip` is
+   `planar`. A test of a step after the solve that must give the same numbers on
+   every run gives its clip the solve of the truth's cameras with
+   `tests/blender/truth_solve.py`: the camera solve is not repeatable (see
+   Solving).
 
 ## Plates
 
@@ -440,11 +441,25 @@ removes it with the rest of the setup.
 4. The environment casts a ray from above the middle of the surface through each
    pixel of the panorama onto the surface, the proxies and the holdouts, or onto
    a far dome. It projects each hit into frames spread over the clip, through
-   the clip's `Lens`, and averages the frames that see it unblocked. Directions
-   none sees get the seen mean, weighted by solid angle. The world's Environment
-   Texture turns the scene's directions to the panorama's with the surface's
-   rotation at the bake.
-5. A step writes its panorama to a staged file beside the `.blend`. `light_step`
+   the clip's `Lens`, and averages the frames that see it unblocked.
+   `panorama.fill` paints the directions none sees from the seen ones with a
+   pull-push pyramid, so the nearer weigh more, and the EXR's alpha keeps which
+   were seen. `panorama.brightest` finds the seen 40° cap, 10° or more above the
+   horizon, with the highest mean luminance: the soft key's direction. The
+   world's Environment Texture turns the scene's directions to the panorama's
+   with the surface's rotation at the bake.
+5. In soft mode the world is the environment, and a Mix node on the EXR's alpha
+   gives its seen and its unseen directions a tint each. The Environment Texture
+   has no alpha output, so an Image Texture reads the alpha at the same
+   equirectangular coordinates. The surface and the proxies are shadow catchers,
+   so they catch the occlusion of CG under that world: the contact shadow. A
+   reference renders the card under the seen part alone, the unseen part alone
+   and the soft key alone. A render is linear in each, so the tints and the
+   key's strength follow from the plate's colour. The seen tint stays 1, the
+   plate's own level, while the unseen tint that makes up the rest is 1 or more;
+   else both take one tint.
+6. A step writes its panorama to a staged file beside the `.blend`. `light_step`
    moves it to `clip-environment.exr` when the step finishes and deletes it when
-   the step refuses, so a refused step leaves the old file. A refused fit
+   the step refuses, so a refused step leaves the old file. It then writes
+   `clip-environment.png`, the world with its tints in sRGB. A refused fit
    restores what was stored before and builds that light again.

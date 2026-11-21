@@ -54,6 +54,28 @@ def track(clip, out, name=None, settings=()):
     return json.loads((out / f"{name or clip.stem}.json").read_text())
 
 
+@pytest.fixture(scope="session", autouse=True)
+def blender_user(tmp_path_factory):
+    """The Blender user folder of every Blender a test starts, its own, so
+    no test reads or changes the user's preferences and extensions."""
+    folder = tmp_path_factory.mktemp("blender-user")
+    os.environ["BLENDER_USER_RESOURCES"] = str(folder)
+    return folder
+
+
+@pytest.fixture(scope="session")
+def repository(tmp_path_factory):
+    """The extension repository tools/build.py builds, once per test run."""
+    repo = tmp_path_factory.mktemp("build") / "repository"
+    subprocess.run(
+        [sys.executable, str(ROOT / "tools/build.py"), "--out", str(repo)],
+        check=True,
+        capture_output=True,
+        env={**os.environ, "BLENDER": blender_binary()},
+    )
+    return repo
+
+
 def _render(out, kind):
     code, tail = run_local(
         blender_binary(), module="blender_tools.fixtures", args=[out, kind], show=lambda _: None

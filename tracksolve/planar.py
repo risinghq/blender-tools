@@ -7,13 +7,16 @@ track, so the camera solve never sees them. Blender tracks them.
 quad.track_plane places the quad on every frame. Blender's own plane
 solver, which chains each frame's fit to the frame before, runs on the same
 features; the plane track keeps its path only when it stays within
-drift_limit of the fit on every frame.
+drift_limit of the fit on every frame. With a solved camera, the quad
+placed in 3D and refined to that path gives the corners on the frames the
+path misses.
 """
 
 import json
 import os
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 
 import bpy
 import numpy as np
@@ -22,6 +25,7 @@ from mathutils import Matrix
 from blender_tools.lens_maps import clip_lens
 
 from . import quad as quads
+from . import quad3d
 from .editor import ClipEditor
 from .insert import play
 from .options import PLANAR_DEFAULTS, PLANAR_SCALED, resolve
@@ -42,6 +46,7 @@ SETTINGS = (
     ("correlation_min", "default_correlation_min"),
 )
 CORNER_UVS = ((0, 1), (1, 1), (1, 0), (0, 0))
+GOOD_AGREEMENT_PX = 1.0
 
 
 def _quiet(_message):
@@ -134,9 +139,6 @@ class _Features:
     def straight(self, pixels):
         return self.lens.undistort(pixels) if self.lens is not None else np.asarray(pixels)
 
-    def bent(self, pixels):
-        return self.lens.distort(pixels) if self.lens is not None else np.asarray(pixels)
-
     def positions(self):
         """{name: {frame: (x, y)}} of every marker that is not muted."""
         out = {}
@@ -182,10 +184,17 @@ def _fit(features, reference, start, o):
     )
 
 
+def _frame_quad(features, h, start):
+    """The quad in pixels as the clip shows them that the homography h
+    carries start, the quad on the reference frame with the distortion
+    taken out, to."""
+    return quad3d.view_corners(features.lens, features.size, quad3d.unit_homography(h, start))
+
+
 def _corner_path(fit, start, features):
-    """{frame: quad in pixels as the clip shows them} the fit carries start,
-    the quad on the reference frame with the distortion taken out, to."""
-    return {f: features.bent(quads.carry(h, start)) for f, h in fit.homographies.items()}
+    """{frame: quad in pixels as the clip shows them} the fit carries start
+    to."""
+    return {f: _frame_quad(features, h, start) for f, h in fit.homographies.items()}
 
 
 def _detect_outward(features, fit, reference, start, o, first, last, log):
@@ -203,7 +212,7 @@ def _detect_outward(features, fit, reference, start, o, first, last, log):
                 break
             if len(fit.inliers[frame]) >= o["target_features"]:
                 continue
-            region = features.bent(quads.carry(fit.homographies[frame], start))
+            region = _frame_quad(features, fit.homographies[frame], start)
             new = features.detect(frame, region, o, _spacing(region, o))
             if not new:
                 continue
@@ -248,7 +257,7 @@ def _drift(features, fit, start, path):
     """{frame: px} the largest distance from a corner of path to where the
     features seen on the reference frame alone carry it."""
     return {
-        f: quads.corner_distance(features.bent(quads.carry(h, start)), path[f])
+        f: quads.corner_distance(_frame_quad(features, h, start), path[f])
         for f, h in quads.anchored(features.positions(), fit).items()
         if f in path
     }
@@ -398,16 +407,50 @@ def _plane_object(scene, name, corners, normal, parent, image, frames, first):
     return obj
 
 
-def _plane_3d(scene, clip, fit, features, start, path, lens, o, name, image, frames):
+@dataclass
+class _Solved:
+    """The quad placed in 3D from the solved camera: report, what the report
+    says of it, and, when placed, the camera, its matrices by frame, the
+    refined quad, its corners on every frame it is in front of the camera,
+    the frames it is not, and the corner distances from the 2D track after
+    refining. fills is whether it agrees with the 2D track well enough to
+    give the corners on the frames the track lost."""
+
+    report: dict
+    camera: object = None
+    matrices: dict = field(default_factory=dict)
+    quad: quad3d.Quad3D | None = None
+    corners: dict = field(default_factory=dict)
+    behind: list = field(default_factory=list)
+    after: dict = field(default_factory=dict)
+    disagree: list = field(default_factory=list)
+    fills: bool = False
+
+
+def _errors(errors):
+    """_summary of the worst corner distance on each frame of errors, {frame:
+    4 distances}, with corner_rms, the RMS over every corner."""
+    every = np.concatenate(list(errors.values())) if errors else np.array([])
+    return {
+        **_summary({f: float(e.max()) for f, e in errors.items()}),
+        "corner_rms": round(float(np.sqrt(np.mean(every**2))), 4) if errors else None,
+    }
+
+
+def _solved_plane(scene, clip, fit, features, start, path, lens, o):
     """Place the quad in 3D from the solved camera: the features that moved
     with the plane are triangulated, a plane is fitted to them, and each
     corner is where its rays meet that plane, the median over the frames.
-    Returns what the report says of it."""
+    The plane and the corners on it are then refined to the corners of the
+    2D fit on the frames the path keeps, through the solved cameras, and
+    projected on every solved frame."""
     cam = solver_camera(scene, clip)
     if cam is None or not _camera_object(clip).reconstruction.is_valid:
-        return {"placed": False, "reason": "the clip has no solved camera: run bin/track first"}
+        return _Solved(
+            {"placed": False, "reason": "the clip has no solved camera: run bin/track first"}
+        )
     if lens is None:
-        return {"placed": False, "reason": "the clip's pixels are not square"}
+        return _Solved({"placed": False, "reason": "the clip's pixels are not square"})
     matrices = camera_matrices(cam, clip)
     positions = features.positions()
     points, widest = [], []
@@ -423,49 +466,85 @@ def _plane_3d(scene, clip, fit, features, start, path, lens, o, name, image, fra
         if angle >= o["min_parallax_deg"]:
             points.append(point)
     if not widest:
-        return {"placed": False, "reason": "no feature on the plane is seen on 2 solved frames"}
+        return _Solved(
+            {"placed": False, "reason": "no feature on the plane is seen on 2 solved frames"}
+        )
     try:
         surface = fit_surface(points)
     except ValueError:
-        return {
-            "placed": False,
-            "reason": (
-                f"{len(points)} features on the plane are seen from directions "
-                f"{o['min_parallax_deg']:g}° or more apart: too few to place it in 3D"
-            ),
-        }
+        return _Solved(
+            {
+                "placed": False,
+                "reason": (
+                    f"{len(points)} features on the plane are seen from directions "
+                    f"{o['min_parallax_deg']:g}° or more apart: too few to place it in 3D"
+                ),
+            }
+        )
     centroid, normal = surface["centroid"], surface["axes"][2]
     eyes = np.array([m[:3, 3] for m in matrices.values()])
     if (eyes.mean(axis=0) - centroid) @ normal < 0:
         normal = -normal
-    seen = [f for f in fit.homographies if f in matrices]
-    corners = np.median(
-        [
-            quads.on_plane(
-                *_rays(matrices[f], quads.carry(fit.homographies[f], start), lens), centroid, normal
-            )
-            for f in seen
-        ],
-        axis=0,
-    )
-    reprojection = {
-        f: quads.corner_distance(lens.project(matrices[f], corners)[0], path[f])
-        for f in seen
-        if f in path
-    }
-    obj = _plane_object(scene, name, corners, normal, cam.parent, image, frames, clip.frame_start)
+    targets = {f: quads.carry(h, start) for f, h in fit.homographies.items() if f in matrices}
+    met = [
+        quads.on_plane(*_rays(matrices[f], c, lens), centroid, normal) for f, c in targets.items()
+    ]
+    first = quad3d.Quad3D.from_corners(np.median(met, axis=0), normal)
+    tracked = {f: matrices[f] for f in path if f in matrices}
+    bend, size = features.lens, features.size
+    before = quad3d.corner_errors(path, quad3d.projected(first, tracked, lens, size, bend)[0])
+    kept = {f: c for f, c in targets.items() if f in path}
+    limit, noise = o["agree_limit"], o["max_corner_noise"]
+    quad, used = quad3d.refine(first, matrices, kept, lens, noise)
+    projected, behind = quad3d.projected(quad, matrices, lens, size, bend)
+    after = quad3d.corner_errors(path, projected)
+    bound = quad3d.disagree_bound([after[f].max() for f in used if f in after], limit, noise)
+    disagree = sorted(f for f, e in after.items() if e.max() > bound)
+    corners = quad.corners()
     width, height = quads.rectangle_size(corners)
-    return {
+    report = {
         "placed": True,
-        "object": obj.name,
+        "object": None,
         "units": units(scene),
-        "normal": normal.round(5).tolist(),
+        "normal": quad.normal.round(5).tolist(),
         "centre": corners.mean(axis=0).round(5).tolist(),
         "size": [round(width, 5), round(height, 5)],
         "corners": corners.round(5).tolist(),
         "points": {"used": int(surface["used"].sum()), "off_plane": int((~surface["used"]).sum())},
-        "reprojection_px": _summary(reprojection),
+        "reprojection_px": {**_errors(after), "limit": round(bound, 4), "disagree": disagree},
+        "reprojection_before_px": _errors(before),
+        "refined_on": len(used),
+        "behind_camera": behind,
     }
+    return _Solved(
+        report,
+        cam,
+        matrices,
+        quad,
+        projected,
+        behind,
+        after,
+        disagree,
+        fills=len(disagree) * 2 <= len(after),
+    )
+
+
+def _combine(path, solved, frames):
+    """{frame: corners} on every frame that has them, and {frame: "tracked",
+    "solved" or None}. A frame keeps the 2D track's corners unless the 3D
+    plane fills the clip and they are over its limit from it; then, and on
+    the frames the track lost, the 3D plane's corners go there."""
+    filled = solved.corners if solved.fills else {}
+    disagree = set(solved.disagree) if solved.fills else set()
+    out, kinds = {}, {}
+    for f in frames:
+        if f in path and f not in disagree:
+            out[f], kinds[f] = path[f], "tracked"
+        elif f in filled:
+            out[f], kinds[f] = filled[f], "solved"
+        else:
+            kinds[f] = None
+    return out, kinds
 
 
 def planar_track(
@@ -525,49 +604,34 @@ def planar_track(
         plane, theirs = _blender_path(editor, usable, frame, given)
         path, solver, why, blender_drift = _choose(ours, theirs, o)
         drift = _drift(features, fit, start, path)
-        _write_markers(plane, path, frames, clip.size)
         image, about = insert or (None, None)
         if image is not None:
             plane.image = image
             plane.image_opacity = 1.0
         _replace(clip, obj, name)
+    solved = _solved_plane(scene, clip, fit, features, start, path, lens, o)
+    corners, kinds = _combine(path, solved, frames)
+    _write_markers(plane, corners, frames, clip.size)
     scene.frame_set(frame_was)
     log(f"solver: {solver}: {why}")
-    failed = [f for f in frames if f not in path]
-    uncertain = [f for f in failed if f in fit.uncertain]
-    few = [f for f in failed if f not in fit.uncertain]
-    reasons = []
-    if few:
-        reasons.append(
-            f"fewer than {quads.MIN_FEATURES} features held on {len(few)} frames, "
-            f"{frame_ranges(few)}: the insert does not follow the plane there"
-        )
-    if uncertain:
-        reasons.append(
-            f"the features on {len(uncertain)} frames, {frame_ranges(uncertain)}, are too "
-            f"few or crowd into too small a part of the quad to place its corners within "
-            f"{o['max_corner_noise']:g} px: the insert is hidden there"
-        )
+    lost = [f for f in frames if f not in path]
+    uncertain = [f for f in lost if f in fit.uncertain]
+    few = [f for f in lost if f not in fit.uncertain]
+    verdict, reasons, frame_report = _verdict(frames, kinds, solved, few, uncertain, o)
     used = {f: len(fit.inliers.get(f, [])) for f in frames}
     low = min(used, key=used.get)
     report = {
         "name": name,
         "clip": {"path": clip.filepath, "size": [width, height], "frames": [first, last]},
-        "verdict": "failed" if failed else "good",
+        "verdict": verdict,
         "reasons": reasons,
         "reference_frame": frame,
         "corners_given": quads.to_image(given, height).round(3).tolist(),
-        "frames": {
-            "total": len(frames),
-            "tracked": len(frames) - len(failed),
-            "failed": failed,
-            "few_features": few,
-            "uncertain": uncertain,
-        },
+        "frames": frame_report,
         "solver": solver,
         "solver_reason": why,
         "corners": {
-            str(f): quads.to_image(path[f], height).round(3).tolist() if f in path else None
+            str(f): quads.to_image(corners[f], height).round(3).tolist() if f in corners else None
             for f in frames
         },
         "features": {
@@ -594,10 +658,19 @@ def planar_track(
         "insert": about,
         "options": o,
     }
-    if image is not None:
-        report["plane_3d"] = _plane_3d(
-            scene, clip, fit, features, start, path, lens, o, name, image, about["frames"]
+    report["plane_3d"] = solved.report
+    if image is not None and solved.quad is not None:
+        mesh = _plane_object(
+            scene,
+            name,
+            solved.quad.corners(),
+            solved.quad.normal,
+            solved.camera.parent,
+            image,
+            about["frames"],
+            clip.frame_start,
         )
+        solved.report["object"] = mesh.name
     report["seconds"] = round(time.monotonic() - started, 1)
     _store(
         scene,
@@ -618,6 +691,93 @@ def planar_track(
 
 
 def _plane_summary(plane):
-    if plane is None or not plane["placed"]:
+    if not plane["placed"]:
         return plane
-    return {k: plane[k] for k in ("placed", "units", "normal", "size")}
+    return {
+        **{k: plane[k] for k in ("placed", "units", "normal", "size")},
+        "corner_rms": plane["reprojection_px"]["corner_rms"],
+        "corner_rms_before": plane["reprojection_before_px"]["corner_rms"],
+    }
+
+
+def _verdict(frames, kinds, solved, few, uncertain, o):
+    """The verdict, its reasons and the report's frames: how each frame got
+    its corners, or why it has none. few and uncertain are the frames the
+    2D track lost for want of features, or of features spread enough."""
+    failed = [f for f in frames if kinds[f] is None]
+    filled = [f for f in frames if kinds[f] == "solved"]
+    cameras = solved.matrices
+    no_camera = [f for f in failed if cameras and f not in cameras]
+    behind = [f for f in failed if f in solved.behind]
+    bound = solved.report.get("reprojection_px", {}).get("limit")
+    reasons = []
+    if solved.fills:
+        lost = [f for f in filled if f not in solved.disagree]
+        if lost:
+            reasons.append(
+                f"the 2D track lost the plane on {len(lost)} frames, {frame_ranges(lost)}: "
+                f"their corners come from the 3D plane through the solved camera"
+            )
+        if solved.disagree:
+            reasons.append(
+                f"the 2D track is more than {bound:.3g} px from the 3D plane on "
+                f"{len(solved.disagree)} frames, {frame_ranges(solved.disagree)}: their "
+                f"corners come from the 3D plane"
+            )
+        if no_camera:
+            reasons.append(
+                f"the camera is not solved on {len(no_camera)} frames the 2D track lost, "
+                f"{frame_ranges(no_camera)}: the insert is hidden there"
+            )
+        if behind:
+            reasons.append(
+                f"part of the quad is behind the camera on {len(behind)} frames the 2D track "
+                f"lost, {frame_ranges(behind)}: the insert is hidden there"
+            )
+    else:
+        if solved.quad is not None:
+            reasons.append(
+                f"the 3D plane is more than {bound:.3g} px from the 2D track on "
+                f"{len(solved.disagree)} of {len(solved.after)} frames: it does not fill the "
+                f"frames the track lost"
+            )
+        few_failed = [f for f in few if f in failed]
+        uncertain_failed = [f for f in uncertain if f in failed]
+        if few_failed:
+            reasons.append(
+                f"fewer than {quads.MIN_FEATURES} features held on {len(few_failed)} frames, "
+                f"{frame_ranges(few_failed)}: the insert does not follow the plane there"
+            )
+        if uncertain_failed:
+            reasons.append(
+                f"the features on {len(uncertain_failed)} frames, "
+                f"{frame_ranges(uncertain_failed)}, are too few or crowd into too small a part "
+                f"of the quad to place its corners within {o['max_corner_noise']:g} px: the "
+                f"insert is hidden there"
+            )
+    rms = solved.report.get("reprojection_px", {}).get("corner_rms")
+    if solved.fills and rms is not None and rms > GOOD_AGREEMENT_PX:
+        reasons.append(
+            f"the 3D plane's corners are {rms:.2f} px RMS from the 2D track's, over "
+            f"{GOOD_AGREEMENT_PX:g} px"
+        )
+    if not solved.fills:
+        verdict = "failed" if failed else "good"
+    elif len(failed) > len(no_camera):
+        verdict = "failed"
+    elif failed or solved.disagree or (rms is not None and rms > GOOD_AGREEMENT_PX):
+        verdict = "usable"
+    else:
+        verdict = "good"
+    report = {
+        "total": len(frames),
+        "tracked": sum(1 for f in frames if kinds[f] == "tracked"),
+        "solved": len(filled),
+        "failed": failed,
+        "few_features": few,
+        "uncertain": uncertain,
+        "no_camera": no_camera,
+        "behind_camera": behind,
+        "by_frame": {str(f): kinds[f] for f in frames},
+    }
+    return verdict, reasons, report

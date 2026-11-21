@@ -47,6 +47,7 @@ PLANAR_DEFAULTS = {
     "target_features": 40,
     "max_corner_noise": 1.5,
     "min_parallax_deg": 1.0,
+    "agree_limit": 3.0,
 }
 
 PLANAR_SCALED = {
@@ -55,6 +56,7 @@ PLANAR_SCALED = {
     "fit_threshold": 1.0,
     "drift_limit": 0.25,
     "max_corner_noise": 0.5,
+    "agree_limit": 1.0,
 }
 
 

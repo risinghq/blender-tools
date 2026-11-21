@@ -109,8 +109,13 @@ def planar_lines(name, summary):
     name."""
     frames = summary["frames"]
     kept = "Blender's plane solver" if summary["solver"] == "blender" else "the fit"
+    counted = f"{frames['tracked']} of {frames['total']} frames"
+    if frames.get("solved"):
+        counted = (
+            f"{frames['tracked']} tracked and {frames['solved']} solved of {frames['total']} frames"
+        )
     lines = [
-        f"{name}: {summary['verdict']}, {frames['tracked']} of {frames['total']} frames",
+        f"{name}: {summary['verdict']}, {counted}",
         f"Fit error: worst {_n(summary['fit_error_px'])} px; corner drift: worst "
         + (f"{_n(summary['drift_px'])} px" if summary["drift_px"] is not None else "unmeasured"),
         f"Blender's solver drifts {_n(summary['blender_drift_px'])} px from the fit, {kept} kept",
@@ -124,6 +129,11 @@ def planar_lines(name, summary):
         normal = ", ".join(f"{v:.3f}" for v in plane["normal"])
         width, height = plane["size"]
         lines.append(f"3D plane: {_n(width)} x {_n(height)} {unit}, normal ({normal})")
+        if plane["corner_rms"] is not None:
+            lines.append(
+                f"3D plane to the 2D track: {_n(plane['corner_rms'])} px RMS, "
+                f"{_n(plane['corner_rms_before'])} px before refining"
+            )
     elif plane:
         lines.append(f"No 3D plane: {plane['reason']}")
     return lines

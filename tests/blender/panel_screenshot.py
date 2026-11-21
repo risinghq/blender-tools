@@ -8,6 +8,7 @@ bin/blender tests/blender/panel_screenshot.py --window --user [--windows]
         [--holdout KIND NAME FRAME TOP_FRAME TOP_X,Y X,Y X,Y [X,Y] ...]
         [--light-type KIND] [--light-pair F X,Y X,Y ...] [--light-penumbra F X,Y X,Y]
         [--light-reference F X,Y X,Y X,Y ...] [--bake]
+        [--light-mode soft|shadows] [--soft-key SHARE]
         [--collection NAME] [--drop-count N] [--drop-scale MIN,MAX]
         [--camera-frames F ...] [--render-frames F ...]]
 
@@ -31,11 +32,14 @@ Set Proxies keeps the found planes --keep numbers and, with --wall-tracks,
 a wall through those tracks. Each --holdout is Add Holdout of KIND
 rectangle, quad or cylinder named NAME, its top edge clicked on TOP_FRAME
 at TOP and its footprint on FRAME at the points after it, all in pixels
-from the top left. The Light section's buttons follow: Click Shadow Pair
-for each --light-pair, a frame, a point on a real object and its shadow,
-as --light-type picks; Click Penumbra; Click Reference around a white or
-grey region; and with --bake, Bake Environment after saving the file as
-panel.blend. --collection drops copies of that collection of the
+from the top left. The Light section's buttons follow, in the
+--light-mode it sets: shadows when there is a --light-pair, else soft.
+In shadows mode: Click Shadow Pair for each --light-pair, a frame, a
+point on a real object and its shadow, as --light-type picks; Click
+Penumbra; Click Reference around a white or grey region; and with
+--bake, Bake Environment after saving the file as panel.blend. In soft
+mode, with the soft key's share --soft-key: Bake Environment first,
+then Click Reference. --collection drops copies of that collection of the
 LIBRARY_BLEND sent.
 
 Writes panel.png of the editor with its panel, camera.png of the 3D view
@@ -119,6 +123,8 @@ def options():
     parser.add_argument("--light-penumbra", nargs=3)
     parser.add_argument("--light-reference", nargs="+")
     parser.add_argument("--bake", action="store_true")
+    parser.add_argument("--light-mode", choices=("soft", "shadows"))
+    parser.add_argument("--soft-key", type=float, default=0.0)
     return parser.parse_args(sys.argv[sys.argv.index("--") + 1 :])
 
 
@@ -200,7 +206,15 @@ def press_light(clip, scene, o):
     """The Light section's buttons as o asks; {button: result}."""
     results = {}
     height = clip.size[1]
-    scene.tracksolve.light_type = o.light_type
+    s = scene.tracksolve
+    s.light_type = o.light_type
+    s.light_mode = o.light_mode or ("shadows" if o.light_pair else "soft")
+    s.light_soft_key = o.soft_key
+    if s.light_mode == "soft" and o.bake:
+        bpy.ops.wm.save_as_mainfile(filepath=str(session.out_dir() / "panel.blend"))
+        results["bake_environment"] = sorted(bpy.ops.tracksolve.bake_environment())
+        if results["bake_environment"] != ["FINISHED"]:
+            return results
     presses = [("click_shadow_pair", pair) for pair in o.light_pair]
     if o.light_penumbra:
         presses.append(("click_penumbra", o.light_penumbra))
@@ -213,7 +227,7 @@ def press_light(clip, scene, o):
         results[f"{button} {i}"] = result
         if result != ["FINISHED"]:
             return results
-    if o.bake:
+    if o.bake and s.light_mode == "shadows":
         bpy.ops.wm.save_as_mainfile(filepath=str(session.out_dir() / "panel.blend"))
         results["bake_environment"] = sorted(bpy.ops.tracksolve.bake_environment())
     return results

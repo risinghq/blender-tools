@@ -1,6 +1,6 @@
 """Open a clip in the clip editor, press the installed extension's buttons.
 
-blender -b -P run_extension.py -- CLIP
+blender -b -P run_extension.py -- CLIP BLEND
 
 Run it with BLENDER_USER_RESOURCES set to the user folder bin/install put
 the extension in, so the extension loads from the repository install.
@@ -10,7 +10,9 @@ of the surface's markers, Click 4 Corners on four of them as a 1 x 0.5 m
 rectangle, Set Scale on two of the surface's tracks, Set Proxies with the
 first wall kept, Add Holdout over three of those corners at a typed height,
 Click Shadow Pair on the holdout's top and a point on the surface in front
-of it, Drop Cubes, and Planar Track on a quad of the ground in the first frame. Prints
+of it, Clear Light, saves the scene as BLEND and presses Bake Environment
+in Shadow Pairs mode with no pair, clicks the shadow pair again, Drop
+Cubes, and Planar Track on a quad of the ground in the first frame. Prints
 "EXTRESULT " and the results of the operators, "EXTREPORT " and the
 tracking report stored on the scene, and "EXTSTEPS " and JSON of what the
 later steps stored.
@@ -25,7 +27,7 @@ from mathutils import Vector
 
 GROUND_QUAD = (160, 270, 480, 270, 520, 340, 120, 340)
 
-clip_path = sys.argv[sys.argv.index("--") + 1]
+clip_path, blend_path = sys.argv[sys.argv.index("--") + 1 :][:2]
 addon = "bl_ext.blender_tools.track_solve"
 assert addon in bpy.context.preferences.addons, "the extension is not enabled"
 
@@ -109,6 +111,16 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     results["add_holdout"] = sorted(bpy.ops.tracksolve.add_holdout(frame=frame, points=corners[:3]))
     scene.frame_set(frame)
     pair = shadow_pair("Holdout 1")
+    bpy.ops.tracksolve.click_shadow_pair(frame=frame, points=pair)
+    results["clear_light"] = sorted(bpy.ops.tracksolve.clear_light())
+    results["light_after_clear"] = scene.get("tracksolve_light")
+    bpy.ops.wm.save_as_mainfile(filepath=blend_path)
+    scene.tracksolve.light_mode = "shadows"
+    try:
+        results["bake_in_shadows_mode"] = sorted(bpy.ops.tracksolve.bake_environment())
+    except RuntimeError as e:
+        results["bake_in_shadows_mode"] = str(e)
+    results["light_after_bake"] = scene.get("tracksolve_light")
     results["click_shadow_pair"] = sorted(
         bpy.ops.tracksolve.click_shadow_pair(frame=frame, points=pair)
     )

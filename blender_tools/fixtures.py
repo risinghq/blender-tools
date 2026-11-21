@@ -2,7 +2,7 @@
 
 Run as a module: runner.run_local(blender, module="blender_tools.fixtures",
 args=[OUT_DIR, SET]), or bin/blender on this file with -- OUT_DIR SET. SET
-is "solve", the default, "shutter", "planar" or "lit".
+is "solve", the default, "shutter", "planar", "lit" or "room".
 
 The solve set writes OUT_DIR/motion/, OUT_DIR/rotate/ and OUT_DIR/ground/,
 each holding
@@ -39,6 +39,14 @@ black world: OUT_DIR/lit_sun/ under a sun and OUT_DIR/lit_point/ under a
 point light. Each truth.json holds the camera on each frame, the boxes,
 the light (its kind, its direction toward the light or its position, its
 size, colour and strength) and the card's centre, side and albedo.
+
+The room set renders the same along the ground camera's path to
+OUT_DIR/room/, lit only by a world of a room under soft light: dim walls,
+a brighter ceiling and a soft-edged bright window, none of which the
+camera sees. The ground is a plain matte grey and one box is a matte box
+of the card's albedo. Its truth.json holds the camera on each frame, the
+boxes, the card and the room: which box is matte, the albedos, and the
+world's walls, ceiling and window.
 """
 
 import json
@@ -50,6 +58,8 @@ import bpy
 import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Euler, Matrix, Vector
+
+from blender_tools import panorama
 
 FRAMES = 60
 FPS = 24
@@ -95,6 +105,25 @@ LIT_SAMPLES = 32
 PAN_DEG = 50.0
 PAN_FROM = 0.3
 PAN_TO = 0.8
+ROOM = {
+    "box": 1,
+    "albedo": 0.5,
+    "ground_albedo": 0.35,
+    "walls": [0.25, 0.24, 0.22],
+    "ceiling": [0.6, 0.6, 0.58],
+    "ceiling_from_deg": 30.0,
+    "ceiling_full_deg": 65.0,
+    "window": {
+        "azimuth_deg": 0.0,
+        "elevation_deg": 20.0,
+        "width_deg": 40.0,
+        "height_deg": 30.0,
+        "edge_deg": 5.0,
+        "radiance": [3.8, 4.0, 4.2],
+    },
+}
+ROOM_PANORAMA = (512, 256)
+ROOM_SAMPLES = 64
 
 
 def texture(name="speckle", seed=7, squares=1200):
@@ -225,8 +254,8 @@ def build_ground():
         if obj is not scene.camera:
             bpy.data.objects.remove(obj)
     mat = bpy.data.materials["speckle"]
-    add(bpy.ops.mesh.primitive_plane_add, mat, 5.0, size=20, location=(0, 5, 0))
-    for x, y, size in GROUND_BOXES:
+    ground = add(bpy.ops.mesh.primitive_plane_add, mat, 5.0, size=20, location=(0, 5, 0))
+    boxes = [
         add(
             bpy.ops.mesh.primitive_cube_add,
             mat,
@@ -234,9 +263,12 @@ def build_ground():
             location=(x, y, size / 2),
             rotation=(0, 0, math.radians(25 * x)),
         )
+        for x, y, size in GROUND_BOXES
+    ]
     mark = material(marker())
     for x, y in MARKERS:
         add(bpy.ops.mesh.primitive_plane_add, mark, size=MARKER_PAD, location=(x, y, 0.002))
+    return ground, boxes
 
 
 def build_screen():
@@ -412,17 +444,27 @@ def planar_set(out):
         path.write_text(json.dumps(truth))
 
 
-def grey_card():
-    """A diffuse square of CARD's albedo lying on the ground."""
-    mat = bpy.data.materials.new("card")
+def matte(name, albedo):
+    """A diffuse material of a grey albedo."""
+    mat = bpy.data.materials.new(name)
     nodes = mat.node_tree.nodes
     nodes.clear()
     diffuse = nodes.new("ShaderNodeBsdfDiffuse")
-    diffuse.inputs["Color"].default_value = (*[CARD["albedo"]] * 3, 1.0)
+    diffuse.inputs["Color"].default_value = (albedo, albedo, albedo, 1.0)
     out = nodes.new("ShaderNodeOutputMaterial")
     mat.node_tree.links.new(diffuse.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
+def grey_card():
+    """A diffuse square of CARD's albedo lying on the ground."""
     x, y = CARD["centre"]
-    add(bpy.ops.mesh.primitive_plane_add, mat, size=CARD["side"], location=(x, y, 0.001))
+    add(
+        bpy.ops.mesh.primitive_plane_add,
+        matte("card", CARD["albedo"]),
+        size=CARD["side"],
+        location=(x, y, 0.001),
+    )
 
 
 def key_light(light):
@@ -470,7 +512,72 @@ def lit_set(out):
         bpy.data.objects.remove(obj)
 
 
-SETS = {"solve": solve_set, "shutter": shutter_set, "planar": planar_set, "lit": lit_set}
+def _ramp(inside, edge):
+    """1 well inside a soft edge, 0 well outside, linear across edge."""
+    return np.clip(inside / edge + 0.5, 0.0, 1.0)
+
+
+def room_radiance(width, height):
+    """ROOM's radiance as an equirectangular panorama, rows from the bottom:
+    the walls, a ceiling that brightens toward the top, and a soft-edged
+    window."""
+    d = panorama.directions(width, height)
+    azimuth = np.degrees(np.arctan2(d[..., 1], d[..., 0]))
+    elevation = np.degrees(np.arcsin(np.clip(d[..., 2], -1, 1)))
+    walls, ceiling = np.asarray(ROOM["walls"]), np.asarray(ROOM["ceiling"])
+    start, full = ROOM["ceiling_from_deg"], ROOM["ceiling_full_deg"]
+    up = np.clip((elevation - start) / (full - start), 0, 1)[..., None]
+    rgb = walls + (ceiling - walls) * up
+    window = ROOM["window"]
+    across = (azimuth - window["azimuth_deg"] + 180) % 360 - 180
+    edge = window["edge_deg"]
+    shape = _ramp(window["width_deg"] / 2 - np.abs(across), edge) * _ramp(
+        window["height_deg"] / 2 - np.abs(elevation - window["elevation_deg"]), edge
+    )
+    return rgb + shape[..., None] * np.asarray(window["radiance"])
+
+
+def room_world():
+    """A world lit by room_radiance alone."""
+    width, height = ROOM_PANORAMA
+    rgba = np.ones((height, width, 4), np.float32)
+    rgba[..., :3] = room_radiance(width, height)
+    image = bpy.data.images.new("room", width, height, float_buffer=True)
+    image.pixels.foreach_set(rgba.ravel())
+    world = bpy.data.worlds.new("room")
+    nodes, links = world.node_tree.nodes, world.node_tree.links
+    texture = nodes.new("ShaderNodeTexEnvironment")
+    texture.image = image
+    links.new(texture.outputs["Color"], nodes["Background"].inputs["Color"])
+    nodes["Background"].inputs["Strength"].default_value = 1.0
+    return world
+
+
+def room_set(out):
+    build_scene()
+    ground, boxes = build_ground()
+    grey_card()
+    ground.data.materials[0] = matte("ground", ROOM["ground_albedo"])
+    boxes[ROOM["box"]].data.materials[0] = matte("box", ROOM["albedo"])
+    scene = bpy.context.scene
+    scene.world = room_world()
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = ROOM_SAMPLES
+    scene.cycles.seed = 0
+    scene.cycles.use_denoising = False
+    scene.view_settings.view_transform = "Standard"
+    boxes = [{"centre": [x, y], "size": size, "turn_deg": 25 * x} for x, y, size in GROUND_BOXES]
+    render(out, "room", survey, boxes=boxes, card=CARD, room=ROOM)
+
+
+SETS = {
+    "solve": solve_set,
+    "shutter": shutter_set,
+    "planar": planar_set,
+    "lit": lit_set,
+    "room": room_set,
+}
 
 
 def main():

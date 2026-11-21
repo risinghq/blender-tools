@@ -24,6 +24,7 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
         ROOT / "tests/blender/run_extension.py",
         "--",
         clips / "motion" / "f_0001.png",
+        tmp_path / "panel.blend",
         env={**env, "BLENDER_USER_RESOURCES": str(user)},
         factory=False,
     )
@@ -33,6 +34,10 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     assert results.pop("densify_ready") is True
     assert results.pop("clicked_frame") == 1
     assert results.pop("rectangle") == [["1"], [1.0, 0.5]]
+    assert results.pop("light_after_clear") is None
+    assert "Click a shadow pair first" in results.pop("bake_in_shadows_mode")
+    assert results.pop("light_after_bake") is None
+    assert not list(tmp_path.glob("*environment*"))
     assert results == dict.fromkeys(results, ["FINISHED"])
     report = printed(output, "EXTREPORT ")
     assert report["frames"]["solved"] == report["frames"]["total"] == 60

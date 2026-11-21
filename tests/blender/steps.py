@@ -11,7 +11,9 @@ scale to a frame the solve has no camera for, "tilt" turns the stored
 surface about its X axis, "footage" points the clip at other images of
 the same shot, and "save" writes a copy beside the file.
 "gravity" sets the scene's gravity, "place" takes a dropped body out of
-the simulation and stands it on the surface at a point, "render" writes
+the simulation and stands it on the surface at a point, "matte" stands a
+grey diffuse cube on the surface, "pixels" projects points through the
+scene camera, "render" writes
 frames of the composite, with objects hidden from it, and "lowest" gives
 each dropped body's points nearest a plane. "legacy" drops a body the
 way bin/drop did when its role was "cube", and "roles" counts the
@@ -28,9 +30,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from blender_tools.footage import SRGB, Frames  # noqa: E402
+from blender_tools.lens_maps import clip_lens  # noqa: E402
 from tracksolve.densify import densify  # noqa: E402
 from tracksolve.drop import _free_bake, _rigid_world, drop_cubes, drop_objects  # noqa: E402
 from tracksolve.layout import add_holdout, remove_holdout, set_proxies  # noqa: E402
+from tracksolve.render import setup_render  # noqa: E402
 from tracksolve.scene import (  # noqa: E402
     DROP_KEY,
     DROPPED,
@@ -159,10 +164,43 @@ def place(scene, clip, name, point):
     return [round(v, 6) for v in obj.location]
 
 
-def render(scene, clip, frames, name, hidden=(), percentage=50, samples=8):
+def matte(scene, clip, name, point, size, turn, albedo):
+    """Stand a dropped cube of size and a diffuse grey albedo on the
+    surface at point, turned turn radians about Z, and set the render up."""
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=size)
+    mesh = tag(bpy.data.meshes.new(name), DROPPED)
+    bm.to_mesh(mesh)
+    bm.free()
+    mat = tag(bpy.data.materials.new(name), DROPPED)
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    diffuse = nodes.new("ShaderNodeBsdfDiffuse")
+    diffuse.inputs["Color"].default_value = (albedo, albedo, albedo, 1.0)
+    output = nodes.new("ShaderNodeOutputMaterial")
+    mat.node_tree.links.new(diffuse.outputs["BSDF"], output.inputs["Surface"])
+    mesh.materials.append(mat)
+    obj = tag(bpy.data.objects.new(name, mesh), DROPPED)
+    scene.collection.objects.link(obj)
+    obj.location = (point[0], point[1], size / 2)
+    obj.rotation_euler = (0.0, 0.0, turn)
+    setup_render(scene, clip)
+    return obj.name
+
+
+def pixels(scene, clip, frame, points):
+    """Where the scene camera on frame shows points, in the clip's pixels
+    from the top left."""
+    scene.frame_set(frame)
+    shown, _ = clip_lens(clip).project(np.array(scene.camera.matrix_world), np.asarray(points))
+    return [[float(x), clip.size[1] - float(y)] for x, y in shown]
+
+
+def render(scene, clip, frames, name, hidden=(), percentage=50, samples=8, linear=False):
     """Render frames of the composite to NAME_FRAME.png beside the file,
     and its RGBA pixels, bottom row first, to NAME_FRAME.npy, with the
-    objects hidden not rendered."""
+    objects hidden not rendered. With linear, the .npy holds the
+    scene-linear RGB instead."""
     folder = Path(bpy.data.filepath).parent
     for obj in hidden:
         bpy.data.objects[obj].hide_render = True
@@ -175,6 +213,10 @@ def render(scene, clip, frames, name, hidden=(), percentage=50, samples=8):
         path = folder / f"{name}_{frame}.png"
         scene.render.filepath = str(path)
         bpy.ops.render.render(write_still=True)
+        if linear:
+            np.save(path.with_suffix(".npy"), Frames(SRGB).read(path))
+            paths.append(str(path.with_suffix(".npy")))
+            continue
         image = bpy.data.images.load(str(path))
         pixels = np.empty(len(image.pixels), np.float32)
         image.pixels.foreach_get(pixels)
@@ -278,6 +320,8 @@ STEPS = {
     "unhold": lambda s, c, name: remove_holdout(s, c, name),
     "gravity": gravity,
     "place": place,
+    "matte": matte,
+    "pixels": pixels,
     "render": render,
     "lowest": lowest,
     "library": library,

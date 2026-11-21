@@ -121,6 +121,13 @@ def lit_clips(tmp_path_factory):
     return _render(tmp_path_factory.mktemp("lit"), "lit")
 
 
+@pytest.fixture(scope="session")
+def room_clip(tmp_path_factory):
+    """The ground clip's camera path rendered with Cycles under a known
+    room's soft light, once per test run."""
+    return _render(tmp_path_factory.mktemp("room"), "room") / "room"
+
+
 REFUSED = 2
 
 

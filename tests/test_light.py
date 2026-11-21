@@ -76,21 +76,16 @@ def scene_from_truth(truth, cameras):
     return turn, scale, b.mean(axis=0) - scale * turn @ a.mean(axis=0)
 
 
-def box_pair(truth, index, light):
-    """A holdout step over box index and a shadow pair on its top face,
-    clicked on frames the true camera sees them on."""
+def box_holdout(truth, index):
+    """A holdout step over box index, its footprint and the middle of its
+    near top edge clicked on frames the true camera sees them on."""
     _, _, corners = true_box(truth, index)
-    eye = np.array(truth["frames"]["1"])[:3, 3]
-    near = min(range(4, 8), key=lambda i: np.linalg.norm(corners[i] - eye))
-    point = corners[near] + INSET * (corners[4:].mean(axis=0) - corners[near])
-    shadow = cast(light, point)
     near_top = (corners[4] + corners[5]) / 2
     footprint = seen_on(truth, corners[:3])
     tops = [f for f in seen_on(truth, [near_top]) if f != footprint[0]]
-    clicked = seen_on(truth, [point, shadow])
-    assert footprint and tops and clicked, (index, footprint, tops, clicked)
+    assert footprint and tops, (index, footprint, tops)
     first, last = footprint[0], max(tops, key=lambda f: abs(f - footprint[0]))
-    holdout = [
+    return [
         "holdout",
         first,
         true_pixels(truth, first, corners[:3]),
@@ -99,6 +94,19 @@ def box_pair(truth, index, light):
         [last, true_pixels(truth, last, [near_top])[0]],
         f"Box {index}",
     ]
+
+
+def box_pair(truth, index, light):
+    """A holdout step over box index and a shadow pair on its top face,
+    clicked on frames the true camera sees them on."""
+    _, _, corners = true_box(truth, index)
+    eye = np.array(truth["frames"]["1"])[:3, 3]
+    near = min(range(4, 8), key=lambda i: np.linalg.norm(corners[i] - eye))
+    point = corners[near] + INSET * (corners[4:].mean(axis=0) - corners[near])
+    shadow = cast(light, point)
+    holdout = box_holdout(truth, index)
+    clicked = seen_on(truth, [point, shadow])
+    assert clicked, (index, clicked)
     frame = clicked[len(clicked) // 2]
     pixels = true_pixels(truth, frame, [point, shadow])
     return holdout, [frame, *pixels], point
@@ -229,6 +237,13 @@ def digest(path):
         ("bare ground", ["--pair", 1, "320,300", "330,320"], "add a holdout on that object"),
         ("unsolved frame", ["--pair", 999, "320,300", "330,320"], "frame 999"),
         ("albedo alone", ["--albedo", 0.5], "--albedo"),
+        ("shadows without pairs", ["--mode", "shadows"], "Click a shadow pair first"),
+        (
+            "soft before a bake",
+            ["--reference", 1, "300,250", "340,250", "340,280", "300,280"],
+            "Bake the environment first",
+        ),
+        ("soft key of 1.5", ["--soft-key", 1.5], "soft key's share"),
         ("nothing", [], None),
     ],
 )
@@ -259,3 +274,148 @@ def test_a_refused_step_after_a_fitted_light_keeps_the_light(ground, lit_clips):
         assert not list(target.parent.glob("*light-kept*environment*.exr"))
     again = done("light", target, "--type", "sun")
     assert again["direction"] == first["direction"]
+
+
+ROOM_SHARE = 0.15
+ROOM_SPOT = (1.6, 3.0)
+ROOM_RENDER = [100, 64, True]
+STRIP = np.linspace(0.1, 0.9, 17)
+OUT = np.arange(0.08, 1.0, 0.04)
+NEAR = 0.2
+FAR = 0.7
+FACE = np.linspace(0.25, 0.75, 7)
+LUMINANCE = np.array([0.2126, 0.7152, 0.0722])
+
+
+def box_samples(centre, size, turn, eye):
+    """Points around and on a box standing at centre: on the ground in front
+    of each bottom edge that faces eye, OUT sides away, and on its top and
+    on the face above the bottom edge nearest eye."""
+    c, s, half = math.cos(turn), math.sin(turn), size / 2
+    square = [(-half, -half), (half, -half), (half, half), (-half, half)]
+    bottom = np.array(
+        [(centre[0] + c * u - s * v, centre[1] + s * u + c * v, 0) for u, v in square]
+    )
+    middle = np.array([centre[0], centre[1], 0.0])
+    up = np.array([0, 0, size])
+    sides = []
+    for a, b in ((bottom[i], bottom[(i + 1) % 4]) for i in range(4)):
+        outward = (a + b) / 2 - middle
+        outward /= np.linalg.norm(outward)
+        sides.append((np.linalg.norm((a + b) / 2 - eye), a, b - a, outward))
+    sides.sort(key=lambda side: side[0])
+    facing = [side for side in sides if side[3] @ (eye - middle) > 0]
+    _, a, along, outward = sides[0]
+    return {
+        "ground": [
+            a + t * along + d * size * outward
+            for _, a, along, outward in facing
+            for d in OUT
+            for t in STRIP
+        ],
+        "top": [a + u * along - v * size * outward + up for u in FACE for v in FACE],
+        "front": [a + u * along + v * up for u in FACE for v in FACE],
+        "corners": [*bottom, *(bottom + up)],
+    }
+
+
+def at(image, pixels):
+    """The luminance of image, rows from the bottom, at pixels from the top
+    left."""
+    height = image.shape[0]
+    pixels = np.asarray(pixels)
+    columns = pixels[:, 0].astype(int)
+    rows = height - 1 - pixels[:, 1].astype(int)
+    return image[rows, columns] @ LUMINANCE
+
+
+def shading(ground, top, front):
+    """The darkening at the base, 1 - the ground's value over its value far
+    out, per distance on each side and over the sides; its depth near the
+    base and its reach, the distance in sides that holds its area at that
+    depth; and the top face over the front face."""
+    values = np.median(np.reshape(ground, (-1, len(OUT), len(STRIP))), axis=2)
+    sides = 1 - values / np.median(values[:, OUT >= FAR], axis=1, keepdims=True)
+    shade = sides.mean(axis=0)
+    depth = float(shade[OUT < NEAR].mean())
+    reach = float(np.trapezoid(shade[OUT < FAR], OUT[OUT < FAR]) / depth)
+    return {
+        "sides": np.round(1 - sides, 3).tolist(),
+        "depth": depth,
+        "reach": reach,
+        "ratio": float(np.mean(top) / np.mean(front)),
+    }
+
+
+def test_soft_light_grounds_and_shapes_a_cube_like_the_real_box(ground, room_clip):
+    """No frame sees the room's window, so the baked environment holds its
+    light but not its direction: the darkening at the base is compared
+    over the sides of the base the camera sees, not side by side."""
+    truth = json.loads((room_clip / "truth.json").read_text())
+    room = truth["room"]
+    index = room["box"]
+    blend, _ = oriented(ground, "room")
+    out = steps(
+        blend,
+        box_holdout(truth, index),
+        ["footage", str(room_clip / "f_0001.png")],
+        ["cameras"],
+        ["save", "room-lit.blend"],
+    )
+    assert all("result" in o for o in out), out
+    cameras = out[-2]["result"]
+    lit = blend.with_name("room-lit.blend")
+    report = done(
+        "light",
+        lit,
+        "--environment",
+        "--reference",
+        *card_click(truth),
+        "--albedo",
+        truth["card"]["albedo"],
+    )
+    assert report["mode"] == "soft" and "no shadow pair" in report["mode_from"], report
+    assert max(abs(v) for v in report["reference"]["difference_pct"]) <= 100 * COLOUR_SHARE
+
+    centre, size, _ = true_box(truth, index)
+    turn = math.radians(truth["boxes"][index]["turn_deg"])
+    spot = np.array([*ROOM_SPOT, 0.0])
+    eye = np.array(truth["frames"]["1"])[:3, 3]
+    real = box_samples(centre, size, turn, eye)
+    beside = box_samples(spot, size, turn, eye)
+    frame = max(seen_on(truth, real["corners"] + beside["corners"] + beside["ground"]))
+    eye = np.array(truth["frames"][str(frame)])[:3, 3]
+    real = box_samples(centre, size, turn, eye)
+
+    rotation, scale, shift = scene_from_truth(truth, cameras)
+    heading = rotation @ [math.cos(turn), math.sin(turn), 0.0]
+    yaw = math.atan2(heading[1], heading[0])
+    placed = scale * rotation @ spot + shift
+    cg = box_samples(placed, scale * size, yaw, np.array(cameras[frame - 1])[:3, 3])
+    assert len(cg["ground"]) == len(real["ground"])
+    parts = ("ground", "top", "front")
+    out = steps(
+        lit,
+        ["matte", "Matte Cube", placed[:2].tolist(), scale * size, yaw, room["albedo"]],
+        *(["pixels", frame, np.asarray(cg[part]).tolist()] for part in parts),
+        ["render", [frame], "room-cg", [], *ROOM_RENDER],
+        ["render", [frame], "room-plate", ["Matte Cube"], *ROOM_RENDER],
+    )
+    assert all("result" in o for o in out), out
+    rendered, plate = (np.load(o["result"][0]) for o in out[-2:])
+    shown = dict(zip(parts, (o["result"] for o in out[1:4]), strict=True))
+    seen = {part: true_pixels(truth, frame, real[part]) for part in parts}
+    measured = {
+        "real": shading(*(at(plate, seen[part]) for part in parts)),
+        "cg": shading(
+            at(rendered, shown["ground"]) / at(plate, shown["ground"]),
+            at(rendered, shown["top"]),
+            at(rendered, shown["front"]),
+        ),
+    }
+    print("ROOM", json.dumps({"frame": frame, "sides": np.round(OUT, 2).tolist(), **measured}))
+    for key in ("depth", "reach", "ratio"):
+        assert measured["cg"][key] == pytest.approx(measured["real"][key], rel=ROOM_SHARE), (
+            key,
+            measured,
+        )

@@ -26,10 +26,12 @@ the scene, which a solve takes for its shape.
 The planar set renders OUT_DIR/planar/: the motion scene with a textured
 screen standing among the boxes and a thin pole in front of it, which
 crosses part of the screen as the camera moves past and turns to keep the
-screen in view. Its truth.json holds the camera on each frame, the screen's
-size and its corners in the world, and its corners on each frame in image
-pixels from the top left corner: top left, top right, bottom right, bottom
-left.
+screen in view. OUT_DIR/planar_pan/ is the same move with the camera turned
+away from the screen and back in the middle of the clip, so the screen
+leaves the frame for a while. Each truth.json holds the camera on each
+frame, the screen's size and its corners in the world, and its corners on
+each frame in image pixels from the top left corner: top left, top right,
+bottom right, bottom left.
 
 The lit set renders the ground scene with Cycles along the ground
 camera's path, with a grey card on the ground, under a known light and a
@@ -90,6 +92,9 @@ LIGHTS = {
     },
 }
 LIT_SAMPLES = 32
+PAN_DEG = 50.0
+PAN_FROM = 0.3
+PAN_TO = 0.8
 
 
 def texture(name="speckle", seed=7, squares=1200):
@@ -276,6 +281,16 @@ def orbit(t):
     return position, (pitch + 1.5 * math.sin(2 * math.pi * t), 2 * math.sin(math.pi * t), yaw)
 
 
+def pan(t):
+    """orbit, with the camera turned away from the screen and back over
+    the middle of the clip, so the screen leaves the frame for a while."""
+    position, (pitch, roll, yaw) = orbit(t)
+    away = (t - PAN_FROM) / (PAN_TO - PAN_FROM)
+    if 0 < away < 1:
+        yaw += PAN_DEG * math.sin(math.pi * away) ** 2
+    return position, (pitch, roll, yaw)
+
+
 def survey(t):
     position = Vector((-0.8 + 1.6 * t, -0.2 * math.sin(math.pi * t), 1.4 + 0.5 * t))
     rotation = (55 + 3 * math.sin(math.pi * t), 0, 8 - 16 * t)
@@ -378,22 +393,23 @@ def shutter_set(out):
 def planar_set(out):
     build_scene()
     corners = build_screen()
-    render(
-        out,
-        "planar",
-        orbit,
-        screen={"size": list(SCREEN_SIZE), "corners": [list(c) for c in corners]},
-    )
-    path = Path(out) / "planar" / "truth.json"
-    truth = json.loads(path.read_text())
     cam = bpy.context.scene.camera
-    pixels = {}
-    for frame, matrix in truth["frames"].items():
-        cam.matrix_world = Matrix(matrix)
-        bpy.context.view_layer.update()
-        pixels[frame] = image_corners(corners)
-    truth["screen"]["pixels"] = pixels
-    path.write_text(json.dumps(truth))
+    for name, pose in (("planar", orbit), ("planar_pan", pan)):
+        render(
+            out,
+            name,
+            pose,
+            screen={"size": list(SCREEN_SIZE), "corners": [list(c) for c in corners]},
+        )
+        path = Path(out) / name / "truth.json"
+        truth = json.loads(path.read_text())
+        pixels = {}
+        for frame, matrix in truth["frames"].items():
+            cam.matrix_world = Matrix(matrix)
+            bpy.context.view_layer.update()
+            pixels[frame] = image_corners(corners)
+        truth["screen"]["pixels"] = pixels
+        path.write_text(json.dumps(truth))
 
 
 def grey_card():

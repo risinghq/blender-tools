@@ -19,9 +19,11 @@ footage in a compositor such as Nuke, and as an undistorted copy of the footage.
 After a solve, the tool finds the real surfaces in the footage, such as a table,
 and puts a plane on one. It sets the scale in metres from two tracks or two
 clicked points a known length apart, and reports the camera's height above the
-surface. It then drops rigid-body cubes onto the plane and renders them, with
-their shadows, over the footage. It also pins an image or a video to a flat
-thing in the footage, such as a phone or monitor screen.
+surface. It stands planes and boxes in for the real floor, walls and objects,
+then drops cubes or any objects among them as rigid bodies and renders them over
+the footage: real objects hide them and catch their shadows. It also pins an
+image or a video to a flat thing in the footage, such as a phone or monitor
+screen.
 
 ## Install
 
@@ -40,10 +42,6 @@ Build every extension and an extension repository into `dist/`:
 mise run build
 ```
 
-The build stamps each extension with version `1.N.0+H`, where N is the number of
-commits on the branch and H a hash of the files it packs. A build of changed
-files gets a new version, so Blender sees it as an update.
-
 Install the extensions from that repository, or update them:
 
 ```sh
@@ -53,13 +51,8 @@ bin/install --windows   # the Windows Blender, from WSL
 
 `mise run install-extensions` builds, then runs `bin/install`. The command adds
 the repository to Blender once, as `blender-tools`, and then installs each
-extension that is missing or at another version. A `blender-tools` repository
-whose folder no longer exists is pointed at this `dist/`. One whose folder is
-another checkout is refused, and the message names it. The Windows Blender reads
-the repository from a copy in its own temp folder,
-`%LOCALAPPDATA%\Temp\blender-tools\repository`. An extension with the same id
-installed another way, such as an earlier Install from Disk, is removed first.
-`--user DIR` installs into a separate Blender user folder.
+extension that is missing or at another version. `--user DIR` installs into a
+separate Blender user folder.
 
 ## Turn footage into a plate
 
@@ -80,17 +73,8 @@ new or empty, or hold an earlier plate: otherwise the command exits with status
   durations vary, frames are repeated or dropped to hold that rate.
 - ffmpeg and ffprobe must be on `PATH`.
 
-`plate.json` holds:
-
-| Key        | Meaning                                                                                                                                                                                                                                                                             |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source`   | Container, codec, size, rotation, bit depth, frame count and duration. `frame_rate` has the nominal and average rates and the frame durations. `varied_frames` counts the frames whose duration differs from the mean by more than `tolerance_s`. `variable` is true when any does. |
-| `colour`   | The source's colour space, transfer, primaries and range.                                                                                                                                                                                                                           |
-| `device`   | Make, model and software from the container tags, and whether it is a phone.                                                                                                                                                                                                        |
-| `lens`     | Focal length and 35 mm equivalent when the tags give them, the start focal for a solve on `sensor_width_mm`, and the tags they came from.                                                                                                                                           |
-| `plate`    | The image pattern, first image, frame count, rate, size, format, Blender colour space, and frames duplicated or dropped to hold the rate.                                                                                                                                           |
-| `tags`     | Every container and stream tag.                                                                                                                                                                                                                                                     |
-| `warnings` | Plain-language warnings. A phone gets one when nothing rules out digital stabilisation.                                                                                                                                                                                             |
+`plate.json` describes the source, its colour, the device and lens, and the
+plate; [docs/reports.md](docs/reports.md#plate-report) lists its keys.
 
 ## Track a clip from a shell
 
@@ -170,16 +154,18 @@ redistort map the footage's.
 The clip must be an image sequence, such as a plate from `bin/ingest`. For a
 video file the command exits with status 2.
 
-## Drop cubes on a surface from a shell
+## Lay out the room and drop objects from a shell
 
 Each command takes the `.blend` that `bin/track` wrote and changes it in place.
-It writes a JSON report beside the `.blend`, named after it and the command:
-`clip-surface.json`, `clip-scale.json`, `clip-drop.json` or `clip-preview.json`.
+It writes a JSON report beside the `.blend`, named after it and the command,
+such as `clip-surface.json` or `clip-drop.json`.
 
 ```sh
 bin/surface out/clip.blend --find --densify
 bin/scale out/clip.blend --frame 1 --points 1016,742 1795,812 --preset a4-diagonal
 bin/surface out/clip.blend --rect --frame 1 --corners 1016,742 1422,695 1795,812 1339,914 --preset a4
+bin/proxy out/clip.blend --planes 1 --margin 0.05
+bin/holdout out/clip.blend --frame 1 --footprint 1360,585 1520,637 1630,610 --top-frame 116 --top 1470,595
 bin/drop out/clip.blend --count 12 --size 0.06
 bin/preview out/clip.blend
 ```
@@ -196,19 +182,30 @@ bin/preview out/clip.blend
   in order, of a rectangle on it: `--preset` `a4`, `letter` or `card`, or
   `--size W,H` in metres. Repeat `--frame` and `--corners` to add frames. On a
   clip with no surface, `--rect` and `--densify` find one first.
+- `bin/proxy` makes the surface the floor, and the ranked planes `--planes`
+  numbers walls; `--tracks NAME,NAME,...` fits a wall through 3 or more solved
+  tracks. Each is cut to its points' outline grown by `--margin`.
+- `bin/holdout` marks a real object: `--footprint` is 3 corners of its footprint
+  on `--frame` (a rectangle) or 4 (any quad), or with `--shape cylinder` its
+  centre and a rim point. `--height`, or a point on its near top edge, `--top`,
+  on `--top-frame`, sets its height.
+- Proxies and holdouts catch shadows, hide what is behind them and stop what is
+  dropped.
 - `bin/drop` drops cubes onto the surface from above the frame and bakes their
-  fall. Each cube lands where the camera sees it from the first frame until it
-  is down. Running it again replaces the earlier cubes. Without a scale it still
-  works, but warns that gravity and sizes are not physical.
+  fall. Each lands where the camera sees it from the first frame until it is
+  down. `--object` or `--collection` drops copies of that instead, from
+  `--from FILE` or the `.blend` itself, turned up to `--tilt` and `--spin`
+  degrees and scaled in `--scale MIN,MAX`. A new drop replaces the last one.
+  Without a scale it warns that gravity and sizes are not physical.
 - `bin/preview` renders `clip-preview.mp4` at half resolution with 16 samples,
   and `clip-preview.png`, a contact sheet of nine frames of the composite.
 
 A command that cannot run says why, exits with status 2 and leaves the `.blend`
 as it was. Each command's `--help` lists its options.
 
-## Drop cubes on a surface in Blender
+## Lay out the room and drop objects in Blender
 
-After Track and Solve, the Auto Track panel has three more sections. A button
+After Track and Solve, the Auto Track panel has four more sections. A button
 that cannot run is greyed out, and its tooltip says why. Each section shows its
 last result.
 
@@ -219,9 +216,12 @@ last result.
   Points takes two clicks on the surface, four with Sheet Check. Rectangle mode
   takes the 4 corners of a sheet or card and fits the surface to it as well.
   Corners clicked on more frames fit together.
-- Drop: set the count, cube size, drop height and seed, and press Drop Cubes.
-  This also sets the scene up to render. Render the animation to get the footage
-  with the cubes and their shadows.
+- Layout: tick the found planes to keep as walls, or Selected Tracks as a Wall,
+  and press Set Proxies. Add Holdout takes clicks on the object's footprint,
+  then, unless a height is typed, one on its top edge on another frame.
+- Drop: choose Cubes, an Object or a Collection, from this file or another, and
+  press Drop. This also sets the scene up to render. Render the animation to get
+  the footage with the objects and their shadows.
 
 ## Pin an image to a flat thing
 

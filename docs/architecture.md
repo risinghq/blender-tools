@@ -10,7 +10,7 @@ package, `blender_tools`.
 | Path                                                      | What it holds                                                                                                      |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | [`blender_tools/`](../blender_tools/)                     | The shared package. It is built into a wheel that every extension bundles.                                         |
-| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, densify, scale, drop and planar steps.                    |
+| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, densify, scale, proxy, holdout, drop and planar steps.    |
 | [`extensions/track_solve/`](../extensions/track_solve/)   | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version. |
 | [`bin/`](../bin/)                                         | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                    |
 | [`tools/build.py`](../tools/build.py)                     | Builds every extension and the extension repository into `dist/`.                                                  |
@@ -104,8 +104,10 @@ repository as module `blender_tools` when that is missing. When a repository
 `dist` if the path is gone, and refuses, naming the path, if the path is there:
 that is another checkout. It removes an extension of the same id installed from
 another repository. Then it removes and installs each extension whose installed
-version differs from the built one. It does not use Blender's `update` command,
-which syncs every repository, including the online one.
+version differs from the built one. The Windows Blender reads the repository
+from a copy under its own temp folder,
+`%LOCALAPPDATA%\Temp\blender-tools\repository`. It does not use Blender's
+`update` command, which syncs every repository, including the online one.
 
 The tests give every Blender they start its own user folder through
 `BLENDER_USER_RESOURCES` (the `blender_user` fixture in
@@ -127,8 +129,9 @@ user's preferences or extensions.
    needed in Blender.
 5. Add tests under `tests/`. A test that needs Blender gets it from
    `conftest.blender_binary()`, which skips without one. The rendered clips come
-   from the `clips` fixture, the shaking clips from `shutter_clips`, and the
-   screen clip from `planar_clip`.
+   from the `clips` fixture, the shaking clips from `shutter_clips`, the screen
+   clip from `planar_clip`, and the solved ground and motion clips from `ground`
+   and `motion`.
 
 ## Plates
 
@@ -320,7 +323,53 @@ raises `ValueError` and leaves them as they were.
    camera above the plane, a camera held near level against it, and few solved
    points over its outline well below it.
 8. The scene camera's parent, Scene Origin, gets the surface matrix times the
-   scale. The camera keeps following the solve under it.
+   scale. The camera keeps following the solve under it. Then
+   [`layout.rebuild`](../tracksolve/layout.py) builds the floor, the walls and
+   the holdouts again from what their steps stored.
 
 [`lengths`](../tracksolve/lengths.py) holds the presets and sheet sizes. It is
 plain Python, so `bin/scale` lists the presets without numpy.
+
+## Proxies, holdouts and drop
+
+[`layout`](../tracksolve/layout.py) builds the meshes that stand in for the real
+room. Each is a Cycles shadow catcher: it catches the shadows of what is dropped
+and hides from the camera what is behind it, so the footage shows there. A drop
+makes each one a passive rigid body. The panel's Layout section, `bin/proxy` and
+`bin/holdout` all call it.
+
+1. The floor is the surface plane. With a proxy set it is the convex hull of the
+   surface's points grown by the margin; without one, the rectangle around them.
+2. Set Proxies stores `tracksolve_proxies`: the margin in solve units and, for
+   each wall, its ranked plane's number or the tracks the user named, with those
+   tracks. A wall is the plane through its tracks' solved points, its normal
+   toward the cameras. When the plane is upright enough, its outline reaches
+   down to the surface. [`footprint`](../tracksolve/footprint.py) grows the
+   outline by the margin and is plain numpy.
+3. Add Holdout stores each holdout in `tracksolve_holdouts`, in the solve's
+   space. The footprint clicks on one frame are cast onto the surface through
+   the clip's [`Lens`](../blender_tools/lens.py). Three corners are completed as
+   a rectangle; four give any convex quad. A cylinder takes its centre and a rim
+   point, or three rim points. A click on the near top edge on another frame
+   gives the height: the height at which the ray through it enters the side of
+   the upright shape over the footprint. A rectangle collides as a box, a quad
+   as its convex hull, and a cylinder as a cylinder.
+4. `rebuild` makes every one of these again in the scene's space whenever the
+   surface or the scale changes, and the proxy report with it. Set Proxies and
+   Add Holdout remove an earlier drop, whose bake no longer fits the room.
+
+[`drop`](../tracksolve/drop.py) drops cubes, or copies of an object or of a
+collection's objects. They come from the open file or are appended from another
+`.blend`, and the appended blocks are removed after use. Each source becomes one
+mesh with its rotation and scale applied, centred on its bounding box. It takes
+a convex hull shape when it fills 90% of its hull, and the mesh shape otherwise.
+[`placement`](../tracksolve/placement.py) is plain numpy. It gives each body a
+rotation within the tilt and spin ranges and a scale in the scale range, all
+from the seed. It picks landing points inside the surface that every camera
+sees, through the clip's `Lens`, from the first frame until the bodies can be
+down, so a body near the frame's edge lands where the footage shows it.
+`Lens.shown` counts a point as seen when it is in front of the camera and the
+distortion does not fold it back into the frame from past the lens's edge. Each
+body starts at the drop height, or higher until the first frame does not show
+it. The surface, the walls and the holdouts are the passive colliders of the
+bake.

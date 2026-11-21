@@ -2,6 +2,20 @@
 
 Each command writes a JSON report. This page lists what each one holds.
 
+## Plate report
+
+`bin/ingest` writes `plate.json`:
+
+| Key        | Meaning                                                                                                                                                                                                                                                                             |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`   | Container, codec, size, rotation, bit depth, frame count and duration. `frame_rate` has the nominal and average rates and the frame durations. `varied_frames` counts the frames whose duration differs from the mean by more than `tolerance_s`. `variable` is true when any does. |
+| `colour`   | The source's colour space, transfer, primaries and range.                                                                                                                                                                                                                           |
+| `device`   | Make, model and software from the container tags, and whether it is a phone.                                                                                                                                                                                                        |
+| `lens`     | Focal length and 35 mm equivalent when the tags give them, the start focal for a solve on `sensor_width_mm`, and the tags they came from.                                                                                                                                           |
+| `plate`    | The image pattern, first image, frame count, rate, size, format, Blender colour space, and frames duplicated or dropped to hold the rate.                                                                                                                                           |
+| `tags`     | Every container and stream tag.                                                                                                                                                                                                                                                     |
+| `warnings` | Plain-language warnings. A phone gets one when nothing rules out digital stabilisation.                                                                                                                                                                                             |
+
 ## Track report
 
 `verdict` is `good`, `usable` or `failed`. `reasons` says in plain words what
@@ -124,10 +138,47 @@ The rectangle presets, `--preset` of `bin/surface --rect`, in metres:
 | `letter` | 0.2794 x 0.2159  | US letter sheet |
 | `card`   | 0.0856 x 0.05398 | bank card       |
 
+## Proxy report
+
+`bin/proxy` writes `clip-proxy.json`, in its `units`, `metres` or `solve units`:
+
+| Key      | Meaning                                                                                                                                                                                                                                                                                                         |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kept`   | True when the scene has a proxy set.                                                                                                                                                                                                                                                                            |
+| `margin` | How far each outline is grown.                                                                                                                                                                                                                                                                                  |
+| `floor`  | The surface plane: its `object`, `area` and `outline` on the surface.                                                                                                                                                                                                                                           |
+| `planes` | Each wall: `plane`, the ranked plane's number, or `set`, the number of the `--tracks` list; `facing`, `floor`, `wall` or `ceiling`; its `object`; `size` as width and height; `centre`; `normal`, unit, toward the cameras; `outline`, the polygon's corners; and `points`, the solved tracks it was fitted to. |
+
+## Holdout report
+
+`bin/holdout` writes `clip-holdout.json` for the holdout it added, in its
+`units`:
+
+| Key                | Meaning                                                                                                                          |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `name`             | The holdout's name, which is also its object's.                                                                                  |
+| `shape` and `kind` | `box` or `cylinder`; `kind` is `rectangle` for 3 clicked corners, `quad` for 4, or `cylinder`.                                   |
+| `frame`, `clicks`  | The frame the footprint was clicked on, and how many clicks.                                                                     |
+| `centre`           | The middle of the shape.                                                                                                         |
+| `dimensions`       | The object's size along its own axes.                                                                                            |
+| `height`           | Its height. `height_from` is `typed` or `top click`; `top` is the top click's `frame` and `pixel`, from the frame's bottom left. |
+| `corners`          | A box's 4 footprint corners on the surface.                                                                                      |
+| `radius`           | A cylinder's radius.                                                                                                             |
+| `collision_shape`  | The rigid-body shape: `BOX`, `CONVEX_HULL` or `CYLINDER`.                                                                        |
+
 ## Drop report
 
-The drop report lists where each cube starts and where it is on the last frame.
-`resting` counts the cubes at rest on the surface.
+`bin/drop` writes `clip-drop.json`, in its `units`. `warning` says when the
+scene has no scale. `count`, `size`, `height`, `seed`, `tilt`, `spin` and
+`scale` are the options it ran with, and `frames` the first and last frame of
+the bake. `resting` counts the bodies at rest on the last frame: still, and not
+sunk through the surface.
+
+| Key         | Meaning                                                                                                                                                                                                                            |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`    | What was dropped: `kind` `cubes`, `object` or `collection`, its `name`, the file it came `from` or `null`, and `prototypes`, each source object's `name`, `collision_shape` and `size`.                                            |
+| `colliders` | The surface, walls and holdouts the bodies fell among, each with its `collision_shape`.                                                                                                                                            |
+| `cubes`     | Each body: its `name`, `prototype`, `scale`, `collision_shape`, `start` and `rotation` (a quaternion) on the first frame, `rest`, where it is on the last frame, `lowest`, its lowest point's height, and whether it is `resting`. |
 
 ## Planar report
 

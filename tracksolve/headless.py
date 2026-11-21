@@ -1,20 +1,11 @@
-"""The Blender side of bin/track and the commands after it.
-
-blender -b --factory-startup [BLEND] --python-exit-code 1 \
-    --python-expr "import tracksolve.headless as h; h.main()" -- JOB_JSON
-
-JOB_JSON names the command and holds its arguments and output paths.
-Lines meant for the user start with PREFIX; the commands show those and
-hide Blender's own log. A step that refuses exits with REFUSED and changes
-no file.
+"""The Blender side of bin/track and the commands after it: a blender_tools
+job whose JSON names the command and holds its arguments and output paths.
 """
-
-import json
-import sys
 
 import bpy
 
-from .command import PREFIX, REFUSED
+from blender_tools.job import main, refuse, say
+
 from .drop import drop_cubes
 from .editor import save_blend
 from .pipeline import track_clip
@@ -23,22 +14,6 @@ from .scene import FOUND_KEY, SURFACE_KEY, stored
 from .sheet import contact_sheet, track_labels
 from .summary import drop_lines, found_lines, scale_lines, surface_lines
 from .surface import find_surface, set_scale, set_surface
-
-
-def say(message):
-    print(PREFIX + message, flush=True)
-
-
-def refuse(message):
-    say(f"refused: {message}")
-    sys.exit(REFUSED)
-
-
-def _write(path, report):
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(report, f, indent=2)
-        f.write("\n")
-    say(f"report {path}")
 
 
 def _solved():
@@ -117,11 +92,5 @@ COMMANDS = {
     "preview": preview_step,
 }
 
-
-def main():
-    job = json.loads(sys.argv[sys.argv.index("--") + 1])
-    try:
-        report = COMMANDS[job["command"]](job)
-    except ValueError as e:
-        refuse(str(e))
-    _write(job["report"], report)
+if __name__ == "__main__":
+    main(COMMANDS)

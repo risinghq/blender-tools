@@ -9,8 +9,9 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
+from blender_tools.sheet import TILE_WIDTH, render_tile, sheet_frames, write_sheet
+
 from .scene import RENDER, tag, tagged
-from .sheet import COLUMNS, TILE_WIDTH, render_tile, sheet_frames, write_png
 
 SAMPLES = 64
 PREVIEW_SAMPLES = 16
@@ -156,12 +157,7 @@ def _sheet(scene, path):
     settings.color_mode = "RGBA"
     frames = sheet_frames(scene.frame_start, scene.frame_end)
     with tempfile.TemporaryDirectory() as folder:
-        tiles = [render_tile(scene, f, folder, TILE_WIDTH) for f in frames]
-    for tile in tiles:
-        tile[..., 3] = 1.0
-    tiles += [np.ones_like(tiles[0])] * (-len(tiles) % COLUMNS)
-    rows = [tiles[i : i + COLUMNS] for i in range(0, len(tiles), COLUMNS)]
-    write_png(rows[::-1], path)
+        write_sheet([render_tile(scene, f, folder, TILE_WIDTH) for f in frames], path)
     return frames
 
 

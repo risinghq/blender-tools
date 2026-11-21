@@ -1,7 +1,7 @@
 [project]
 name = "blender-tools"
 version = "0.1.0"
-description = "Blender extension and headless scripts for camera tracking and scene automation"
+description = "Blender extensions and headless scripts for camera tracking and scene automation"
 requires-python = ">=3.13"
 dependencies = []
 

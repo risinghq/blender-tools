@@ -5,7 +5,8 @@ Python, no bpy."""
 import argparse
 from pathlib import Path
 
-from .command import blender_binary, host_path, run
+from blender_tools import job as jobs
+from blender_tools.runner import binary, host_path
 
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
 PREVIEW_DEFAULTS = {"samples": 16, "percentage": 50}
@@ -76,7 +77,7 @@ def job(name, blend, args, blender):
 
 def main(name, argv=None):
     blend, args = arguments(name, argv)
-    blender = blender_binary()
+    blender = binary()
     spec, files = job(name, blend, args, blender)
-    run(blender, spec, blend, prog=name)
+    jobs.run(name, "tracksolve.headless", spec, blend=blend, blender=blender)
     print("\n".join(f"{kind}: {path}" for kind, path in files.items()))

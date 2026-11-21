@@ -2,31 +2,30 @@
 and the image that names each solved point's track."""
 
 import tempfile
-from contextlib import contextmanager
-from pathlib import Path
 
 import blf
-import bpy
 import imbuf
 import numpy as np
 
+from blender_tools.sheet import (
+    DOT,
+    RING_RADIUS,
+    TILE_WIDTH,
+    clip_render,
+    draw_dots,
+    render_tile,
+    sheet_frames,
+    write_png,
+    write_sheet,
+)
+
 from .tracks import live_at
 
-TILE_WIDTH = 640
-COLUMNS = 3
-DOT_RADIUS = 3
-RING_RADIUS = 5
-DOT = (1.0, 0.85, 0.1)
-RING = (0.0, 0.0, 0.0)
 LABEL_WIDTH = 1280
 LABEL_SIZE = 13
 LABEL_GAP = 7
 LABEL_TILES = 12
 FONT = 0
-
-
-def sheet_frames(first, last, count=9):
-    return sorted({first + round((last - first) * i / (count - 1)) for i in range(count)})
 
 
 def project(clip, frame):
@@ -63,83 +62,6 @@ def projected(clip, frame):
     return [n for n, i in zip(names, inside, strict=True) if i], np.c_[u[inside], v[inside]]
 
 
-def draw_dots(tile, points):
-    """Draw each point as a dot of fixed size in tile pixels."""
-    height, width = tile.shape[:2]
-    yy, xx = np.mgrid[-RING_RADIUS : RING_RADIUS + 1, -RING_RADIUS : RING_RADIUS + 1]
-    distance = np.hypot(xx, yy)
-    ring = distance <= RING_RADIUS
-    dot = distance <= DOT_RADIUS
-    for u, v in np.rint(points).astype(int):
-        if not (RING_RADIUS <= u < width - RING_RADIUS and RING_RADIUS <= v < height - RING_RADIUS):
-            continue
-        block = tile[v - RING_RADIUS : v + RING_RADIUS + 1, u - RING_RADIUS : u + RING_RADIUS + 1]
-        block[ring, :3] = RING
-        block[dot, :3] = DOT
-
-
-def _frame_compositor(clip):
-    tree = bpy.data.node_groups.new("tracksolve clip frame", "CompositorNodeTree")
-    tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
-    node = tree.nodes.new("CompositorNodeMovieClip")
-    node.clip = clip
-    out = tree.nodes.new("NodeGroupOutput")
-    tree.links.new(node.outputs["Image"], out.inputs[0])
-    return tree
-
-
-def render_tile(scene, frame, folder, width):
-    """Render frame through the compositor and return it scaled to width."""
-    scene.frame_set(frame)
-    path = str(Path(folder) / f"{frame}.png")
-    scene.render.filepath = path
-    bpy.ops.render.render(write_still=True)
-    image = bpy.data.images.load(path)
-    image.scale(width, round(width * image.size[1] / image.size[0]))
-    pixels = np.empty(image.size[0] * image.size[1] * 4, dtype=np.float32)
-    image.pixels.foreach_get(pixels)
-    tile = pixels.reshape(image.size[1], image.size[0], 4)
-    bpy.data.images.remove(image)
-    return tile
-
-
-def write_png(rows, path):
-    """Write rows of RGBA tiles, the bottom row first, as one PNG at path."""
-    sheet = np.concatenate([np.concatenate(r, axis=1) for r in rows], axis=0)
-    image = bpy.data.images.new("tracksolve sheet", sheet.shape[1], sheet.shape[0])
-    image.pixels.foreach_set(sheet.ravel())
-    image.filepath_raw = str(path)
-    image.file_format = "PNG"
-    image.save()
-    bpy.data.images.remove(image)
-
-
-@contextmanager
-def _clip_render(scene, clip):
-    """Render settings that output the clip's frames as they are, restored
-    afterwards."""
-    tree = _frame_compositor(clip)
-    changes = [
-        (scene.render, "engine", "BLENDER_WORKBENCH"),
-        (scene, "compositing_node_group", tree),
-        (scene.render.image_settings, "file_format", "PNG"),
-        (scene.view_settings, "view_transform", "Standard"),
-        (scene.view_settings, "look", "None"),
-        (scene.render, "filepath", scene.render.filepath),
-    ]
-    saved = [(owner, name, getattr(owner, name)) for owner, name, _ in changes]
-    frame = scene.frame_current
-    for owner, name, value in changes:
-        setattr(owner, name, value)
-    try:
-        yield
-    finally:
-        for owner, name, value in saved:
-            setattr(owner, name, value)
-        bpy.data.node_groups.remove(tree)
-        scene.frame_set(frame)
-
-
 def contact_sheet(scene, clip, path):
     """Write a 3 x 3 sheet of frames with the solved points over them.
 
@@ -150,17 +72,12 @@ def contact_sheet(scene, clip, path):
     frames = sheet_frames(scene.frame_start, scene.frame_end)
     scale = TILE_WIDTH / clip.size[0]
     tiles = []
-    with _clip_render(scene, clip), tempfile.TemporaryDirectory() as folder:
+    with clip_render(scene, clip), tempfile.TemporaryDirectory() as folder:
         for frame in frames:
             tile = render_tile(scene, frame, folder, TILE_WIDTH)
             draw_dots(tile, project(clip, frame) * scale)
-            tile[..., 3] = 1.0
             tiles.append(tile)
-    blank = np.ones_like(tiles[0])
-    tiles += [blank] * (-len(tiles) % COLUMNS)
-    # Blender images run bottom to top, so the first row of tiles goes last.
-    rows = [tiles[i : i + COLUMNS] for i in range(0, len(tiles), COLUMNS)]
-    write_png(rows[::-1], path)
+    write_sheet(tiles, path)
     return frames
 
 
@@ -237,7 +154,7 @@ def track_labels(scene, clip, path):
     if not plan:
         return {"frames": [], "unnamed": unnamed}
     tiles = []
-    with _clip_render(scene, clip), tempfile.TemporaryDirectory() as folder:
+    with clip_render(scene, clip), tempfile.TemporaryDirectory() as folder:
         for frame, labels in plan:
             tile = render_tile(scene, frame, folder, LABEL_WIDTH)
             draw_dots(tile, [(u, v) for _, u, v in labels])

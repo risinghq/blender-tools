@@ -1,6 +1,7 @@
-"""Render the synthetic clips the tests track.
+"""Render the synthetic clips the tests of every addon use.
 
-blender -b --factory-startup -P render_fixtures.py -- OUT_DIR
+Run as a module: runner.run_local(blender, module="blender_tools.fixtures",
+args=[OUT_DIR]), or bin/blender on this file with -- OUT_DIR.
 
 Writes OUT_DIR/motion/, OUT_DIR/rotate/ and OUT_DIR/ground/, each holding
 f_0001.png onward and truth.json with the camera's world matrix on every
@@ -8,6 +9,8 @@ frame. The motion camera travels sideways past boxes at several depths; the
 rotate camera stays in place and only turns. The ground camera looks down
 at a ground plane at Z = 0 with boxes on it and rises as it moves; its
 truth.json also holds the two markers on the ground and their distance.
+The markers stay well inside the frame on every frame of the ground clip: a
+track that reaches the frame's edge drifts there and the solve drops it.
 """
 
 import json
@@ -31,8 +34,6 @@ GROUND_BOXES = [
     (1.4, 4.7, 0.6),
     (-1.5, 5.3, 0.7),
 ]
-# In view, well inside the frame, on every frame of the ground clip: a
-# track that reaches the frame's edge drifts there and the solve drops it.
 MARKERS = [(-0.1, 2.0), (0.2, 3.2)]
 MARKER_PAD = 0.6
 CHECKER_PART = 0.4
@@ -212,4 +213,5 @@ def main():
     )
 
 
-main()
+if __name__ == "__main__":
+    main()

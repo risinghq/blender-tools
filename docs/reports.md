@@ -166,6 +166,25 @@ The rectangle presets, `--preset` of `bin/surface --rect`, in metres:
 | `radius`           | A cylinder's radius.                                                                                                             |
 | `collision_shape`  | The rigid-body shape: `BOX`, `CONVEX_HULL` or `CYLINDER`.                                                                        |
 
+## Light report
+
+`bin/light` writes `clip-light.json`, in its `units`. Positions are in the
+scene, with the surface at Z = 0; pixels are from the frame's top left. Before a
+light is fitted, `fitted` is false and the report holds only `units` and the
+`environment`.
+
+| Key                  | Meaning                                                                                                                                                                                                                                                                                                                       |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `kind`               | `sun`, `point` or `area`. `chosen` is true when `--type` picked it; `spread_deg` is the largest angle between a pair's ray and the pairs' mean ray.                                                                                                                                                                           |
+| `direction`          | A sun's unit direction toward the light, with `elevation_deg` above the surface and `azimuth_deg` from +X toward +Y.                                                                                                                                                                                                          |
+| `position`           | A point or area light's position, with `distance`, `elevation_deg` and `azimuth_deg` from the middle of the shadows. An area light's `aim` is the point it faces.                                                                                                                                                             |
+| `pairs`              | Each pair: its `frame`, `object_pixel` and `shadow_pixel`; `on`, the holdout or track the object point is on; `object` and `shadow` in the scene; and its residual: `residual_deg` between its ray and the light's, `residual` from its shadow to the light's, and `residual_px` on the frame.                                |
+| `size`               | A sun's `angle_deg` or a light's `diameter`. `from` is `penumbra` or `default`; `penumbra` holds its `frame`, `pixels`, the `pair` it sized and its `width` on the surface.                                                                                                                                                   |
+| `colour`, `strength` | The key light's colour, largest channel 1, and its strength in `strength_unit`, `W/m2` for a sun or `W` for a point or area light.                                                                                                                                                                                            |
+| `world`              | The world's colour, or the tint on the environment.                                                                                                                                                                                                                                                                           |
+| `reference`          | The clicked `frame`, `pixels`, `albedo` and `ambient`; the `colour_space` read and `colour_space_from`, `plate.json` or `clip`; the `frames` sampled and their `frame_spread`; the `points` sampled; `sampled`, the plate's mean scene-linear colour; `rendered`, the CG card's; and their `difference` and `difference_pct`. |
+| `environment`        | The EXR's `path` and `size`, the `frames` projected, `seen_pct` of directions some frame saw, the `centre` it is seen from, and its `mean` colour.                                                                                                                                                                            |
+
 ## Drop report
 
 `bin/drop` writes `clip-drop.json`, in its `units`. `warning` says when the

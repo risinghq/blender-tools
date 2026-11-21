@@ -9,9 +9,8 @@ Auto Track, the first tool, tracks a video clip on its own and solves the camera
 that filmed it. It then reports how good the solve is and gives a verdict of
 `good`, `usable` or `failed`. It runs from a shell with Blender in the
 background, or from a panel in Blender's Movie Clip Editor. Both run the same
-code. It needs Blender 5.3. The report also says how much rolling shutter is in
-the solve's error and which focal lengths fit the clip almost as well as the
-solved one.
+code. The report also says how much rolling shutter is in the solve's error and
+which focal lengths fit the clip almost as well as the solved one.
 
 The solved lens leaves Blender as ST-maps that undistort and redistort the
 footage in a compositor such as Nuke, and as an undistorted copy of the footage.
@@ -21,9 +20,10 @@ and puts a plane on one. It sets the scale in metres from two tracks or two
 clicked points a known length apart, and reports the camera's height above the
 surface. It stands planes and boxes in for the real floor, walls and objects,
 then drops cubes or any objects among them as rigid bodies and renders them over
-the footage: real objects hide them and catch their shadows. It also pins an
-image or a video to a flat thing in the footage, such as a phone or monitor
-screen.
+the footage: real objects hide them and catch their shadows. It lights them as
+the room was lit, from shadows and a white sheet clicked on the footage. It also
+pins an image or a video to a flat thing in the footage, such as a phone or
+monitor screen.
 
 ## Install
 
@@ -205,9 +205,9 @@ as it was. Each command's `--help` lists its options.
 
 ## Lay out the room and drop objects in Blender
 
-After Track and Solve, the Auto Track panel has four more sections. A button
-that cannot run is greyed out, and its tooltip says why. Each section shows its
-last result.
+After Track and Solve, the Auto Track panel has more sections. A button that
+cannot run is greyed out, and its tooltip says why. Each section shows its last
+result.
 
 - Surface: Find Surface lists the ranked planes and selects the default one's
   tracks; a plane's button selects its tracks. Set Surface needs 3 or more
@@ -223,18 +223,17 @@ last result.
   press Drop. This also sets the scene up to render. Render the animation to get
   the footage with the objects and their shadows.
 
+## Light the CG like the room
+
+`bin/light` and the panel's Light section light the CG as the room was lit.
+[docs/light.md](docs/light.md) says how.
+
 ## Pin an image to a flat thing
 
 `bin/planar out/clip.blend --frame 30 --corners X,Y X,Y X,Y X,Y --image PATH`
 pins a still, a video or a sequence to four corners of a flat thing on one
 frame, and tracks it over the clip. The Auto Track panel's Planar section does
 the same. [docs/planar.md](docs/planar.md) says how.
-
-## Read the report
-
-`verdict` is `good`, `usable` or `failed`, and `reasons` says in plain words
-what lowered it. [docs/reports.md](docs/reports.md) lists the flags and the keys
-of every report.
 
 ## Test
 
@@ -245,5 +244,6 @@ mise run check
 This lints, checks formatting and runs the tests. The tests render their own
 clips in Blender, so they need it installed.
 
+[docs/reports.md](docs/reports.md) lists the flags and the keys of every report.
 [docs/architecture.md](docs/architecture.md) maps the code and says how to add
 an addon.

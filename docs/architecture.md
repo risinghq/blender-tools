@@ -7,33 +7,35 @@ package, `blender_tools`.
 
 ## Layout
 
-| Path                                                      | What it holds                                                                                                      |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| [`blender_tools/`](../blender_tools/)                     | The shared package. It is built into a wheel that every extension bundles.                                         |
-| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, densify, scale, proxy, holdout, drop and planar steps.    |
-| [`extensions/track_solve/`](../extensions/track_solve/)   | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version. |
-| [`bin/`](../bin/)                                         | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                    |
-| [`tools/build.py`](../tools/build.py)                     | Builds every extension and the extension repository into `dist/`.                                                  |
-| [`tools/install-blender.sh`](../tools/install-blender.sh) | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                      |
-| [`tests/`](../tests/)                                     | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                 |
+| Path                                                      | What it holds                                                                                                          |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| [`blender_tools/`](../blender_tools/)                     | The shared package. It is built into a wheel that every extension bundles.                                             |
+| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, densify, scale, proxy, holdout, light, drop and planar steps. |
+| [`extensions/track_solve/`](../extensions/track_solve/)   | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version.     |
+| [`bin/`](../bin/)                                         | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                        |
+| [`tools/build.py`](../tools/build.py)                     | Builds every extension and the extension repository into `dist/`.                                                      |
+| [`tools/install-blender.sh`](../tools/install-blender.sh) | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                          |
+| [`tests/`](../tests/)                                     | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                     |
 
 `blender_tools` modules:
 
-| Module                                       | bpy | Role                                                                                                                               |
-| -------------------------------------------- | --- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| [`runner`](../blender_tools/runner.py)       | no  | Finds Blender and runs a script or module in it: on this host, in the Windows Blender from WSL, or on a fleet host. `bin/blender`. |
-| [`session`](../blender_tools/session.py)     | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                             |
-| [`job`](../blender_tools/job.py)             | no  | One step a shell command hands to Blender, its report, and the refusal rule.                                                       |
-| [`report`](../blender_tools/report.py)       | no  | Writes a report JSON.                                                                                                              |
-| [`sheet`](../blender_tools/sheet.py)         | yes | Contact sheets of rendered or drawn frames, the clip through a compositor group as images, and H.264 previews.                     |
-| [`grid`](../blender_tools/grid.py)           | yes | A numbered grid image, packed into the file: the default insert. Its numbers show which way is up.                                 |
-| [`window`](../blender_tools/window.py)       | yes | Finds and fills areas of a window, scrolls a region and takes a screenshot.                                                        |
-| [`fixtures`](../blender_tools/fixtures.py)   | yes | Renders the synthetic test clips and their truth: the solve set, the shutter set, and the planar set's screen corners.             |
-| [`lens`](../blender_tools/lens.py)           | no  | Blender's four distortion models as libmv applies them, projection through them, the overscan canvas and the ST-maps.              |
-| [`lens_maps`](../blender_tools/lens_maps.py) | yes | Reads a clip's lens, writes its ST-maps as float EXR and undistorts its image sequence. `bin/lens`.                                |
-| [`ingest`](../blender_tools/ingest.py)       | no  | `bin/ingest`: footage to a plate, with ffprobe and ffmpeg.                                                                         |
-| [`plate`](../blender_tools/plate.py)         | no  | Reads a plate and what a solve takes from it: rate, first frame, start focal.                                                      |
-| [`install`](../blender_tools/install.py)     | no  | `bin/install`: adds the built repository to a Blender and installs or updates its extensions.                                      |
+| Module                                       | bpy | Role                                                                                                                                |
+| -------------------------------------------- | --- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| [`runner`](../blender_tools/runner.py)       | no  | Finds Blender and runs a script or module in it: on this host, in the Windows Blender from WSL, or on a fleet host. `bin/blender`.  |
+| [`session`](../blender_tools/session.py)     | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                              |
+| [`job`](../blender_tools/job.py)             | no  | One step a shell command hands to Blender, its report, and the refusal rule.                                                        |
+| [`report`](../blender_tools/report.py)       | no  | Writes a report JSON.                                                                                                               |
+| [`sheet`](../blender_tools/sheet.py)         | yes | Contact sheets of rendered or drawn frames, the clip through a compositor group as images, and H.264 previews.                      |
+| [`grid`](../blender_tools/grid.py)           | yes | A numbered grid image, packed into the file: the default insert. Its numbers show which way is up.                                  |
+| [`window`](../blender_tools/window.py)       | yes | Finds and fills areas of a window, scrolls a region and takes a screenshot.                                                         |
+| [`fixtures`](../blender_tools/fixtures.py)   | yes | Renders the synthetic test clips and their truth: the solve set, the shutter set, the planar set's screen corners, and the lit set. |
+| [`lens`](../blender_tools/lens.py)           | no  | Blender's four distortion models as libmv applies them, projection through them, the overscan canvas and the ST-maps.               |
+| [`lens_maps`](../blender_tools/lens_maps.py) | yes | Reads a clip's lens, writes its ST-maps as float EXR and undistorts its image sequence. `bin/lens`.                                 |
+| [`ingest`](../blender_tools/ingest.py)       | no  | `bin/ingest`: footage to a plate, with ffprobe and ffmpeg.                                                                          |
+| [`plate`](../blender_tools/plate.py)         | no  | Reads a plate and what a solve takes from it: rate, first frame, start focal.                                                       |
+| [`footage`](../blender_tools/footage.py)     | yes | Reads a plate's frames as scene-linear arrays from their colour space, and writes float panoramas as EXR.                           |
+| [`panorama`](../blender_tools/panorama.py)   | no  | Equirectangular panoramas as Blender's Environment Texture reads them: each pixel's direction and solid angle.                      |
+| [`install`](../blender_tools/install.py)     | no  | `bin/install`: adds the built repository to a Blender and installs or updates its extensions.                                       |
 
 ## Running Blender
 
@@ -130,7 +132,8 @@ user's preferences or extensions.
 5. Add tests under `tests/`. A test that needs Blender gets it from
    `conftest.blender_binary()`, which skips without one. The rendered clips come
    from the `clips` fixture, the shaking clips from `shutter_clips`, the screen
-   clip from `planar_clip`, and the solved ground and motion clips from `ground`
+   clip from `planar_clip`, the ground clip's path under a known sun and point
+   light from `lit_clips`, and the solved ground and motion clips from `ground`
    and `motion`.
 
 ## Plates
@@ -373,3 +376,46 @@ distortion does not fold it back into the frame from past the lens's edge. Each
 body starts at the drop height, or higher until the first frame does not show
 it. The surface, the walls and the holdouts are the passive colliders of the
 bake.
+
+## Light
+
+[`light`](../tracksolve/light.py) makes the key light and the world. `bin/light`
+and the panel's Light section call it, and `layout.rebuild` and the render setup
+call `apply_light`, so the light follows the surface and the scale. A new solve
+removes it with the rest of the setup.
+
+1. A shadow pair's object point is where the ray through its pixel meets a
+   holdout, from a BVH tree of the holdouts, or a solved track within 8 px above
+   the surface. Its shadow point is the ray's meet with the surface. Both are
+   stored in the solve's space, under `tracksolve_light`.
+2. [`shadows`](../tracksolve/shadows.py) is plain numpy. Each pair gives a ray
+   from the shadow through the object. A sun is the normalised sum of the rays.
+   A point light is the point nearest every ray in the least squares sense. It
+   is valid when it lies above every object and ahead of each along its ray. The
+   pairs pick a point light when it is valid and some ray is more than 3° from
+   the sun's. A penumbra's width across the light's rays gives the sun's angle
+   over the object's distance, or a light's diameter scaled by the light's
+   distance from the object over the shadow's.
+3. A reference reads the plate through
+   [`footage.Frames`](../blender_tools/footage.py), in the colour space
+   `plate.json` names. An 8-bit sRGB frame goes through a table of Blender's own
+   sRGB to scene-linear conversion; a float frame Blender converts as it loads
+   it. The colour is sampled with `lens.sample` inside the clicked region, drawn
+   in by 15%, on frames that show all of it clear of the holdouts. A diffuse
+   card of the albedo lies on the region. Cycles renders it with the dropped
+   objects hidden, through a render border around it, to a temporary EXR: once
+   under the key, made white, and a black world, and once under the world alone
+   when the ambient share is above 0. A render is linear in each light's colour
+   and strength, so the key's and the world's follow from the two renders and
+   the plate's colour. A third render, under both, reports what is left.
+4. The environment casts a ray from above the middle of the surface through each
+   pixel of the panorama onto the surface, the proxies and the holdouts, or onto
+   a far dome. It projects each hit into frames spread over the clip, through
+   the clip's `Lens`, and averages the frames that see it unblocked. Directions
+   none sees get the seen mean, weighted by solid angle. The world's Environment
+   Texture turns the scene's directions to the panorama's with the surface's
+   rotation at the bake.
+5. A step writes its panorama to a staged file beside the `.blend`. `light_step`
+   moves it to `clip-environment.exr` when the step finishes and deletes it when
+   the step refuses, so a refused step leaves the old file. A refused fit
+   restores what was stored before and builds that light again.

@@ -20,7 +20,15 @@ from .layout import add_holdout, set_proxies
 from .lengths import RECTANGLES
 from .pipeline import track_clip
 from .render import preview, render
-from .scene import FOUND_KEY, GRAIN_KEY, SURFACE_KEY, load_clip, match_scene, stored
+from .scene import (
+    FOUND_KEY,
+    GRAIN_KEY,
+    SHUTTER_KEY,
+    SURFACE_KEY,
+    load_clip,
+    match_scene,
+    stored,
+)
 from .sheet import contact_sheet, track_labels
 from .summary import (
     densify_lines,
@@ -264,6 +272,7 @@ def render_step(job):
             round(scene.render.resolution_y * pct),
         ],
         "grain": stored(scene, GRAIN_KEY),
+        "shutter": stored(scene, SHUTTER_KEY),
     }
 
 

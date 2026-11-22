@@ -10,6 +10,7 @@ from blender_tools.sheet import changed, render_sheet, write_video
 
 from .grain_nodes import add_grain, plate_grain
 from .light import apply_light
+from .plate_shutter import apply_shutter
 from .scene import RENDER, tag, tagged
 
 SAMPLES = 64
@@ -142,9 +143,9 @@ def _output(scene):
 
 def setup_render(scene, clip):
     """Cycles with a transparent film, the key light and the world the light
-    step fitted or the fixed sun, the passes a comp needs, and the
-    compositor that lays the render over the clip. The surface plane
-    catches the shadows."""
+    step fitted or the fixed sun, motion blur at the plate's shutter, the
+    passes a comp needs, and the compositor that lays the render over the
+    clip. The surface plane catches the shadows."""
     scene.render.engine = "CYCLES"
     scene.cycles.samples = SAMPLES
     scene.cycles.use_denoising = True
@@ -155,6 +156,7 @@ def setup_render(scene, clip):
     _passes(scene)
     _output(scene)
     apply_light(scene, clip)
+    apply_shutter(scene, clip)
     _compositor(scene, clip, plate_grain(scene, clip))
 
 
@@ -175,8 +177,8 @@ def render(scene, passes, comp, first, last, samples, percentage):
     """Render frames first to last: the passes as one multilayer EXR per
     frame in the folder passes, and the composite as PNG frames in comp.
     Both folders are emptied first, so no frame of an earlier render stays
-    among them. The passes and the compositor are set up again first, so a
-    .blend set up before they existed renders them too. The scene's
+    among them. The passes, the shutter and the compositor are set up again
+    first, so a .blend set up before they existed renders them too. The scene's
     settings are restored afterwards.
 
     Returns the EXR and PNG paths. Raises ValueError as _ready does, or for
@@ -188,6 +190,7 @@ def render(scene, passes, comp, first, last, samples, percentage):
             f"{scene.frame_start} to {scene.frame_end}"
         )
     _passes(scene)
+    apply_shutter(scene, scene.active_clip)
     tree = _compositor(scene, scene.active_clip, plate_grain(scene, scene.active_clip))
     for folder in (Path(passes), Path(comp)):
         shutil.rmtree(folder, ignore_errors=True)

@@ -219,6 +219,17 @@ has the nearest lag, and `amplitude` the noise amplitude that matches the
 spread. `footage` is the plate's first frame; the grain is measured again when
 it changes. The `CG` pass stays clean.
 
+`shutter` is the fraction of a frame the plate's shutter is open, which sets the
+render's motion blur. A phone writes no exposure time into its video, so the
+shutter is read from the frames. On each moving frame in `frames`, the markers'
+median motion gives the blur's direction and speed, and the nearest still frame
+is blurred along that direction until its gradients along and across it compare
+as the moving frame's do. The blur length over the speed is that frame's
+shutter; `shutter` is the median and `quartiles` the 25th and 75th percentiles.
+`measured` is false, and `shutter` Blender's default 0.5, for a movie clip or a
+clip with no moving or no still frame. A shutter of 0 turns motion blur off.
+`footage` is as for `grain`.
+
 Each EXR in `passes` is multipart, one part per layer, with colour in half float
 and `Depth` and `Vector` in full float. `Composite` is the CG over the plate as
 the compositor lays it, with the plate's lens distortion. The rest are the CG's

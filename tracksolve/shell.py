@@ -9,6 +9,7 @@ from pathlib import Path
 from blender_tools import job as jobs
 from blender_tools.runner import binary, host_path
 
+from . import fleet_render
 from .lengths import PRESETS, RECTANGLES
 
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
@@ -455,6 +456,25 @@ def _render(parser):
     parser.add_argument(
         "--out", type=Path, help="output folder (default: BLEND-render next to the .blend)"
     )
+    parser.add_argument(
+        "--hosts",
+        type=_hosts,
+        metavar="HOST,...",
+        help="split the frames over these fleet hosts, through cap",
+    )
+    parser.add_argument(
+        "--batch",
+        type=int,
+        metavar="N",
+        help="with --hosts, frames per batch (default: four batches per host)",
+    )
+
+
+def _hosts(text):
+    hosts = [h for h in text.split(",") if h]
+    if not hosts or len(set(hosts)) != len(hosts):
+        raise argparse.ArgumentTypeError("name each host once, separated by commas")
+    return hosts
 
 
 def _lens(parser):
@@ -560,6 +580,11 @@ def arguments(name, argv):
         error = _light_error(args)
         if error:
             parser.error(error)
+    if name == "render" and args["batch"] is not None:
+        if not args["hosts"]:
+            parser.error("--batch sizes the batches --hosts spreads")
+        if args["batch"] < 1:
+            parser.error("--batch takes at least 1 frame")
     blend = args.pop("blend").resolve()
     if "out" in args:
         args["out"] = (args["out"] or blend.with_name(f"{blend.stem}-{name}")).resolve()
@@ -586,6 +611,10 @@ def job(name, blend, args, blender):
 def main(name, argv=None):
     blend, args = arguments(name, argv)
     blender = binary()
+    fleet = {key: args.pop(key) for key in ("hosts", "batch") if key in args}
     spec, files = job(name, blend, args, blender)
-    jobs.run(name, "tracksolve.headless", spec, blend=blend, blender=blender)
+    if fleet.get("hosts"):
+        fleet_render.render(blend, {**args, **fleet}, files, blender)
+    else:
+        jobs.run(name, "tracksolve.headless", spec, blend=blend, blender=blender)
     print("\n".join(f"{kind}: {path}" for kind, path in files.items()))

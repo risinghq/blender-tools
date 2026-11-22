@@ -23,6 +23,8 @@ package, `blender_tools`.
 | Module                                       | bpy | Role                                                                                                                                                                             |
 | -------------------------------------------- | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`runner`](../blender_tools/runner.py)       | no  | Finds Blender and runs a script or module in it: on this host, in the Windows Blender from WSL, or on a fleet host. `bin/blender`.                                               |
+| [`farm`](../blender_tools/farm.py)           | no  | Splits frames into batches and runs them over fleet hosts, each taking the next batch when it finishes one; a failed batch goes back to the hosts still working.                 |
+| [`relocate`](../blender_tools/relocate.py)   | yes | Lists the files a `.blend` reads from outside itself, and points them at copies sent to another host.                                                                            |
 | [`session`](../blender_tools/session.py)     | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                                                                           |
 | [`job`](../blender_tools/job.py)             | no  | One step a shell command hands to Blender, its report, and the refusal rule.                                                                                                     |
 | [`report`](../blender_tools/report.py)       | no  | Writes a report JSON.                                                                                                                                                            |
@@ -56,7 +58,12 @@ Blender quits when the steps end, and after the timeout in any case.
   `cap --host H exec -- sh -c '...'`. It runs Blender in a fresh folder under
   `~/.cache/blender-tools/runs/`, then sends the output folder back as a tarball
   and removes the run folder. It installs Blender there with
-  `tools/install-blender.sh` when it is missing.
+  `tools/install-blender.sh` when it is missing. `runner.Remote` keeps one run
+  folder open for several runs, so `bin/render --hosts` sends a host the
+  `.blend` and its smoke cache and images once and renders batch after batch.
+  Each run gets `relocate`, the file's external paths from
+  `blender_tools.relocate`, and the session points them at the sent copies
+  before the script runs.
 
 A shell command such as `bin/track` builds a job, a JSON object with a `command`
 and a `report` path. It runs the addon's job module through `runner.run_local`.

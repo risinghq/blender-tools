@@ -173,6 +173,16 @@ def _ready(scene):
         )
 
 
+def check_render(scene, first, last):
+    """Raises ValueError as _ready does, or for a range outside the clip's."""
+    _ready(scene)
+    if not scene.frame_start <= first <= last <= scene.frame_end:
+        raise ValueError(
+            f"frames {first} to {last} are outside the clip's "
+            f"{scene.frame_start} to {scene.frame_end}"
+        )
+
+
 def render(scene, passes, comp, first, last, samples, percentage):
     """Render frames first to last: the passes as one multilayer EXR per
     frame in the folder passes, and the composite as PNG frames in comp.
@@ -181,18 +191,13 @@ def render(scene, passes, comp, first, last, samples, percentage):
     first, so a .blend set up before they existed renders them too. The scene's
     settings are restored afterwards.
 
-    Returns the EXR and PNG paths. Raises ValueError as _ready does, or for
-    a range outside the clip's."""
-    _ready(scene)
-    if not scene.frame_start <= first <= last <= scene.frame_end:
-        raise ValueError(
-            f"frames {first} to {last} are outside the clip's "
-            f"{scene.frame_start} to {scene.frame_end}"
-        )
+    Returns the EXR and PNG paths. Raises ValueError as check_render does."""
+    check_render(scene, first, last)
+    passes, comp = Path(passes).resolve(), Path(comp).resolve()
     _passes(scene)
     apply_shutter(scene, scene.active_clip)
     tree = _compositor(scene, scene.active_clip, plate_grain(scene, scene.active_clip))
-    for folder in (Path(passes), Path(comp)):
+    for folder in (passes, comp):
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)
     _output(scene)
@@ -210,7 +215,7 @@ def render(scene, passes, comp, first, last, samples, percentage):
             bpy.ops.render.render(animation=True)
     finally:
         scene.frame_set(frame)
-    return sorted(Path(passes).glob("*.exr")), sorted(Path(comp).glob("*.png"))
+    return sorted(passes.glob("*.exr")), sorted(comp.glob("*.png"))
 
 
 def preview(scene, video_path, sheet_path, samples=PREVIEW_SAMPLES, percentage=PREVIEW_PERCENTAGE):

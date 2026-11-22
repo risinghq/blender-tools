@@ -11,6 +11,9 @@ each value it yields is the seconds to wait before it resumes. Blender quits
 when the script and its steps end, when either raises, and after the spec's
 timeout whatever happens.
 
+A spec with "relocate" first points the open .blend at the sent copies of
+the files it reads, as blender_tools.relocate lists them.
+
 When the spec names an output folder, run.json there records how the run
 ended: "ok", "refused", "error" with the traceback, or "timeout".
 """
@@ -25,6 +28,7 @@ from pathlib import Path
 
 import bpy
 
+from . import relocate as relocation
 from .job import REFUSED
 
 WINDOW_READY = 1.0
@@ -78,8 +82,18 @@ def _record(status, error=None):
         f.write("\n")
 
 
+def _relocate(relocate):
+    """Point the open .blend at the sent copies of what it reads:
+    relocate["from"] names, in the order sent, the path each sent path
+    was copied from."""
+    copies = dict(zip(relocate["from"], map(str, sent()), strict=True))
+    relocation.apply(relocate["entries"], copies)
+
+
 def _execute():
     spec = _run["spec"]
+    if spec.get("relocate"):
+        _relocate(spec["relocate"])
     name = spec["script"] or spec["module"]
     sys.argv = [name, "--", *spec["args"]]
     if spec["module"]:

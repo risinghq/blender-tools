@@ -109,7 +109,7 @@ def stream(cmd, show=echo, stdin=None, env=None):
     return proc.wait(), tail
 
 
-def _spec(script, module, args, out, sent, timeout):
+def _spec(script, module, args, out, sent, timeout, relocate=None):
     return {
         "script": script,
         "module": module,
@@ -117,6 +117,7 @@ def _spec(script, module, args, out, sent, timeout):
         "out": out,
         "sent": list(sent),
         "timeout": timeout,
+        "relocate": relocate,
     }
 
 
@@ -158,9 +159,13 @@ def run_local(
     return stream(cmd, show, env=env)
 
 
+class RemoteError(Exception):
+    """A fleet host could not take a run, run it, or return its outputs."""
+
+
 def _cap(host, script):
     if not shutil.which("cap"):
-        sys.exit("--host needs cap, the fleet's command line")
+        raise RemoteError("a fleet host needs cap, the fleet's command line")
     return ["cap", "--host", host, "exec", "--", "sh", "-c", script]
 
 
@@ -172,7 +177,7 @@ def remote_blender(host):
         )
     lines = proc.stdout.strip().splitlines()
     if proc.returncode or not lines:
-        sys.exit(f"cannot find or install Blender on {host}:\n{proc.stdout}{proc.stderr}")
+        raise RemoteError(f"cannot find or install Blender on {host}:\n{proc.stdout}{proc.stderr}")
     return lines[-1]
 
 
@@ -201,46 +206,94 @@ def bundle(path, script, sent):
     return (f"script/{Path(script).name}" if script else None), names
 
 
+class Remote:
+    """A folder on a fleet host under ~/.cache/blender-tools/runs/ that holds
+    the code under ROOT, a script and the sent paths, sent once for any
+    number of runs. Removed on close.
+
+    `sent` holds the sent paths as the runs' specs name them, relative to
+    the folder, in the order given.
+    """
+
+    def __init__(self, host, sent=(), script=None):
+        self.host = host
+        self.blender = remote_blender(host)
+        self.work = f"{REMOTE_RUNS}/{uuid.uuid4().hex[:12]}"
+        with tempfile.TemporaryDirectory() as scratch:
+            upload = Path(scratch) / "up.tgz"
+            self.script, self.sent = bundle(upload, script, sent)
+            with open(upload, "rb") as f:
+                proc = subprocess.run(
+                    _cap(host, f"mkdir -p {self.work} && tar -xzf - -C {self.work}"),
+                    stdin=f,
+                    capture_output=True,
+                    text=True,
+                )
+        if proc.returncode:
+            self.close()
+            raise RemoteError(f"cannot send the run to {host}:\n{proc.stderr}")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+    def run(
+        self,
+        *,
+        module=None,
+        args=(),
+        out="out",
+        blend=None,
+        relocate=None,
+        timeout=TIMEOUT,
+        show=echo,
+    ):
+        """Run the script, or module, in headless Blender in the folder, its
+        outputs going to the subfolder out. blend is a .blend among the sent
+        paths to open first. Returns (exit code, last lines)."""
+        spec = _spec(self.script, module, args, out, self.sent, timeout, relocate)
+        line = shlex.join(command(self.blender, spec, "code", blend=blend))
+        script = f"cd {self.work} && mkdir -p {shlex.quote(out)} && {line}"
+        return stream(_cap(self.host, script), show)
+
+    def fetch(self, out, into):
+        """Copy the subfolder out into the local folder into, then remove it
+        from the host."""
+        into = Path(into)
+        into.mkdir(parents=True, exist_ok=True)
+        folder = f"{self.work}/{shlex.quote(out)}"
+        with tempfile.TemporaryDirectory() as scratch:
+            download = Path(scratch) / "down.tgz"
+            with open(download, "wb") as f:
+                fetched = subprocess.run(
+                    _cap(self.host, f"tar -czf - -C {folder} .; s=$?; rm -rf {folder}; exit $s"),
+                    stdout=f,
+                    stderr=subprocess.PIPE,
+                )
+            if fetched.returncode:
+                raise RemoteError(
+                    f"cannot fetch the outputs from {self.host}:\n{fetched.stderr.decode()}"
+                )
+            with tarfile.open(download) as tar:
+                tar.extractall(into, filter="data")
+
+    def close(self):
+        subprocess.run(_cap(self.host, f"rm -rf {self.work}"), capture_output=True)
+
+
 def run_remote(
     host, *, script=None, module=None, args=(), out, sent=(), timeout=TIMEOUT, show=echo
 ):
     """Run script or module in headless Blender on the fleet host host and
-    copy its outputs into out. Returns (exit code, last lines).
-
-    The code under ROOT, the script and the sent paths go to a fresh folder
-    under the host's ~/.cache/blender-tools/runs/, which is removed after the
-    outputs come back.
-    """
-    blender = remote_blender(host)
-    work = f"{REMOTE_RUNS}/{uuid.uuid4().hex[:12]}"
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as scratch:
-        upload = Path(scratch) / "up.tgz"
-        script_path, sent_paths = bundle(upload, script, sent)
-        with open(upload, "rb") as f:
-            proc = subprocess.run(
-                _cap(host, f"mkdir -p {work} && tar -xzf - -C {work}"),
-                stdin=f,
-                capture_output=True,
-                text=True,
-            )
-        if proc.returncode:
-            sys.exit(f"cannot send the run to {host}:\n{proc.stderr}")
-        spec = _spec(script_path, module, args, "out", sent_paths, timeout)
-        line = shlex.join(command(blender, spec, "code"))
-        code, tail = stream(_cap(host, f"cd {work} && mkdir -p out && {line}"), show)
-        download = Path(scratch) / "down.tgz"
-        with open(download, "wb") as f:
-            fetched = subprocess.run(
-                _cap(host, f"tar -czf - -C {work}/out .; s=$?; rm -rf {work}; exit $s"),
-                stdout=f,
-                stderr=subprocess.PIPE,
-            )
-        if fetched.returncode:
-            sys.exit(f"cannot fetch the outputs from {host}:\n{fetched.stderr.decode()}")
-        with tarfile.open(download) as tar:
-            tar.extractall(out, filter="data")
+    copy its outputs into out. Returns (exit code, last lines)."""
+    try:
+        with Remote(host, sent, script) as remote:
+            code, tail = remote.run(module=module, args=args, timeout=timeout, show=show)
+            remote.fetch("out", out)
+    except RemoteError as e:
+        sys.exit(str(e))
     return code, tail
 
 

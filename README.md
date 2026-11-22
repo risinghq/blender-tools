@@ -241,7 +241,10 @@ bin/render out/clip.blend --frames 1 48
   composite and the undistorted CG with its holdout alpha, the caught shadow,
   AO, depth and vectors, and the composite as 16-bit PNGs in `clip-comp/`.
   `--frames FIRST LAST`, `--samples` and `--percentage` narrow it. Render
-  Animation in Blender writes the same EXRs.
+  Animation in Blender writes the same EXRs. `--hosts zeus,poseidon` splits the
+  frames into batches over those fleet hosts through `cap`, with the smoke cache
+  and the images the file reads sent once to each host. A host that fails stops,
+  and the others render its batch. `--batch N` sets the frames in a batch.
 
 A command that cannot run says why, exits with status 2 and leaves the `.blend`
 as it was. Each command's `--help` lists its options.

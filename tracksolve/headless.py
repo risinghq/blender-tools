@@ -7,6 +7,7 @@ from pathlib import Path
 import bpy
 
 from blender_tools import plate as plates
+from blender_tools import relocate
 from blender_tools.job import main, refuse, say
 from blender_tools.lens_maps import write_lens
 
@@ -17,10 +18,12 @@ from .densify import densify, densify_wall
 from .drop import drop_objects
 from .editor import save_blend
 from .export import export_scene
+from .grain_nodes import plate_grain
 from .layout import add_holdout, set_proxies
 from .lengths import RECTANGLES
 from .pipeline import track_clip
-from .render import preview, render
+from .plate_shutter import plate_shutter
+from .render import check_render, preview, render
 from .scene import (
     FOUND_KEY,
     GRAIN_KEY,
@@ -293,16 +296,9 @@ def preview_step(job):
     }
 
 
-def render_step(job):
-    scene, _ = _solved()
-    first, last = job["frames"] or (scene.frame_start, scene.frame_end)
-    exrs, pngs = render(
-        scene, job["passes"], job["comp"], first, last, job["samples"], job["percentage"]
-    )
+def _render_facts(scene, job, first, last):
     pct = job["percentage"] / 100
     return {
-        "passes": {"folder": job["passes"], "count": len(exrs)},
-        "comp": {"folder": job["comp"], "count": len(pngs)},
         "frames": [first, last],
         "samples": job["samples"],
         "resolution": [
@@ -312,6 +308,33 @@ def render_step(job):
         "grain": stored(scene, GRAIN_KEY),
         "shutter": stored(scene, SHUTTER_KEY),
     }
+
+
+def render_step(job):
+    scene, _ = _solved()
+    first, last = job["frames"] or (scene.frame_start, scene.frame_end)
+    exrs, pngs = render(
+        scene, job["passes"], job["comp"], first, last, job["samples"], job["percentage"]
+    )
+    return {
+        "passes": {"folder": job["passes"], "count": len(exrs)},
+        "comp": {"folder": job["comp"], "count": len(pngs)},
+        **_render_facts(scene, job, first, last),
+    }
+
+
+def render_plan(job):
+    """Check a render split over fleet hosts and measure the plate for it:
+    save a copy of the file, holding the grain and shutter, to job["blend"]
+    for the hosts to open, and list what it reads from outside itself."""
+    scene, clip = _solved()
+    first, last = job["frames"] or (scene.frame_start, scene.frame_end)
+    check_render(scene, first, last)
+    plate_grain(scene, clip)
+    plate_shutter(scene, clip)
+    external = relocate.external()
+    bpy.ops.wm.save_as_mainfile(filepath=job["blend"], copy=True)
+    return {**_render_facts(scene, job, first, last), "external": external}
 
 
 def _planar_clip(job):
@@ -364,6 +387,7 @@ COMMANDS = {
     "smoke": smoke,
     "preview": preview_step,
     "render": render_step,
+    "render_plan": render_plan,
     "lens": lens,
     "export": export,
     "planar": planar,

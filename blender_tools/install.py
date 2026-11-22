@@ -167,16 +167,22 @@ def install(blender, repo, env):
         for package in sorted(set(versions) & set(other["packages"])):
             extension(blender, "remove", f"{other['module']}.{package}", env=env)
             done.append(f"removed {other['module']}.{package} {other['packages'][package]}")
-    for package, version in versions.items():
+    have = ours["packages"]
+    changed = [p for p, version in versions.items() if have.get(p) != version]
+    done += [
+        f"{ours['module']}.{p} {versions[p]} is up to date" for p in versions if p not in changed
+    ]
+    # The extensions share one blender_tools wheel, and Blender keeps an
+    # installed extension's copy of it, so every old one goes before any
+    # new one is enabled.
+    for package in changed:
+        if have.get(package) is not None:
+            extension(blender, "remove", f"{ours['module']}.{package}", env=env)
+    for package in changed:
         name = f"{ours['module']}.{package}"
-        have = ours["packages"].get(package)
-        if have == version:
-            done.append(f"{name} {version} is up to date")
-            continue
-        if have is not None:
-            extension(blender, "remove", name, env=env)
         extension(blender, "install", "--sync", "--enable", name, env=env)
-        done.append(f"installed {name} {version}" + (f" over {have}" if have else ""))
+        over = have.get(package)
+        done.append(f"installed {name} {versions[package]}" + (f" over {over}" if over else ""))
     return done
 
 

@@ -1,6 +1,7 @@
 """bin/surface, bin/scale, bin/proxy, bin/holdout, bin/light, bin/drop,
-bin/smoke, bin/preview, bin/render and bin/lens: the steps after the solve, run in headless
-Blender on the .blend bin/track wrote. Plain Python, no bpy."""
+bin/smoke, bin/preview, bin/render, bin/lens and bin/export: the steps after the
+solve, run in headless Blender on the .blend bin/track wrote. Plain Python, no
+bpy."""
 
 import argparse
 from pathlib import Path
@@ -466,6 +467,16 @@ def _lens(parser):
     )
 
 
+def _export(parser):
+    parser.description = (
+        "Hand the shot to a comp or a game engine: the solved camera and the layout as FBX, "
+        "Alembic and USD, with the lens's ST-maps and the undistorted plate they line up with."
+    )
+    parser.add_argument(
+        "--out", type=Path, help="output folder (default: BLEND-export next to the .blend)"
+    )
+
+
 STEPS = {
     "surface": (_surface, ("report", "-surface.json")),
     "scale": (_scale, ("report", "-scale.json")),
@@ -489,6 +500,16 @@ STEPS = {
     "lens": (
         _lens,
         ("report", "-lens.json"),
+        ("undistort", "-undistort.exr"),
+        ("redistort", "-redistort.exr"),
+        ("plate", "-undistorted"),
+    ),
+    "export": (
+        _export,
+        ("report", "-export.json"),
+        ("fbx", ".fbx"),
+        ("abc", ".abc"),
+        ("usd", ".usdc"),
         ("undistort", "-undistort.exr"),
         ("redistort", "-redistort.exr"),
         ("plate", "-undistorted"),

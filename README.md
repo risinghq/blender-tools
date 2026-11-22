@@ -156,6 +156,35 @@ redistort map the footage's.
 The clip must be an image sequence, such as a plate from `bin/ingest`. For a
 video file the command exits with status 2.
 
+## Hand off the camera and the layout
+
+```sh
+bin/export out/clip.blend --out handoff/
+```
+
+The command writes the solved camera and the layout for a compositor or a game
+engine: the surface, the walls, the holdouts and the dropped bodies. Without
+`--out` the files go to a `clip-export` folder next to the `.blend`. The
+`.blend` is not changed.
+
+- `handoff/clip.fbx`, `handoff/clip.abc` and `handoff/clip.usdc` hold the same
+  camera and objects.
+- `handoff/clip-undistort.exr`, `handoff/clip-redistort.exr` and
+  `handoff/clip-undistorted/` are what `bin/lens` writes.
+- `handoff/clip-export.json` is the report.
+
+The camera sees the undistorted canvas, not the footage. Its resolution is the
+canvas's, its sensor is widened to match, and its shift holds the principal
+point. A render through it lines up with the undistorted frames. Redistort the
+render with `clip-redistort.exr` to lay it over the footage. The camera has a
+key on every frame. Y is up in the Alembic and USD files, and FBX states its
+axes in the file.
+
+The files keep the clip's frame rate, such as a phone's 30.2 fps. Blender's own
+FBX importer reads such a rate as a whole number, so the camera drifts off its
+frames over the clip. Bring the camera back into Blender from the Alembic or USD
+file.
+
 ## Lay out the room and drop objects from a shell
 
 Each command takes the `.blend` that `bin/track` wrote and changes it in place.

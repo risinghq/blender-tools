@@ -104,6 +104,17 @@ def lens_lines(report):
     ]
 
 
+def export_lines(report):
+    camera = report["camera"]
+    width, height = camera["resolution"]
+    first, last = report["frames"]
+    return [
+        f"Camera: {_n(camera['focal_mm'])} mm on {_n(camera['sensor_width_mm'])} mm, "
+        f"{width}x{height}, frames {first} to {last} at {_n(report['fps'])} fps",
+        f"Objects: {', '.join(report['objects']) or 'none'}",
+    ]
+
+
 def planar_lines(name, summary):
     """Lines for the summary planar.planar_track stores of the plane track
     name."""

@@ -74,6 +74,19 @@ The numbers behind the verdict:
 | `plate`         | The folder of undistorted frames, the frame count and the first frame.                                                               |
 | `round_trip_px` | RMS and worst distance, over a grid of pixels 8 apart, from each pixel to where the redistort map returns it from the undistort map. |
 
+## Export report
+
+`bin/export` writes `clip-export.json`: the lens report's keys, and `scene`:
+
+| Key       | Meaning                                                                                                                      |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `camera`  | The exported camera's `name`, `focal_mm` on `sensor_width_mm`, the `shift` that holds the principal point, and `resolution`. |
+| `frames`  | The first and last frame keyed.                                                                                              |
+| `fps`     | The clip's frame rate, which every file keeps.                                                                               |
+| `objects` | The surface, walls, holdouts and dropped bodies written with the camera.                                                     |
+| `up`      | The up axis of the Alembic and USD files.                                                                                    |
+| `files`   | The `fbx`, `abc` and `usd` paths.                                                                                            |
+
 ## Surface report
 
 It gives these in its `units`, `metres` or `solve units`:

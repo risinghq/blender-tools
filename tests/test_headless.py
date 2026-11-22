@@ -5,9 +5,19 @@ import subprocess
 import sys
 
 import pytest
-from conftest import BLENDER_TIMEOUT, ROOT, blender_binary, printed, run_blender, track
+from conftest import (
+    BLENDER_TIMEOUT,
+    ROOT,
+    blender_binary,
+    oriented,
+    printed,
+    run_blender,
+    shell,
+    track,
+)
 
 LENS_NODE = ROOT / "tests/blender/lens_node.py"
+EXPORT_CHECK = ROOT / "tests/blender/export_check.py"
 
 
 def test_moving_camera_matches_its_true_path(clips, motion):
@@ -62,6 +72,24 @@ def test_lens_maps_round_trip_and_match_blenders_distortion_node(motion, tmp_pat
     assert check["round_trip"]["rms"] < 0.1
     for kind in ("Undistort", "Distort"):
         assert check["node"][kind]["rms"] < 0.01, check["node"]
+
+
+def test_exported_camera_lines_up_with_the_undistorted_plate(ground, tmp_path):
+    target, _ = oriented(ground, "export")
+    blend = tmp_path / "export.blend"
+    run_blender(target, "-P", LENS_NODE, "--", "set", blend, -0.15, 0.03, 0.01, 12, -8)
+    proc = shell("export", blend)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    report_path = tmp_path / "export-export" / "export-export.json"
+    report = json.loads(report_path.read_text())
+
+    assert report["scene"]["objects"] == ["Surface"]
+    assert report["scene"]["camera"]["resolution"] == report["overscan"]["size"]
+    check = printed(run_blender(blend, "-P", EXPORT_CHECK, "--", report_path), "EXPORT ")
+    assert set(check) == {"fbx", "abc", "usd"}
+    for kind, row in check.items():
+        assert row["worst"] < 0.1, (kind, row)
+        assert row["meshes"] == 1, (kind, row)
 
 
 def test_rolling_shutter_is_named_on_a_clip_read_row_by_row(shutter_clips, tmp_path):

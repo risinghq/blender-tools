@@ -7,16 +7,16 @@ package, `blender_tools`.
 
 ## Layout
 
-| Path                                                      | What it holds                                                                                                          |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| [`blender_tools/`](../blender_tools/)                     | The shared package. It is built into a wheel that every extension bundles.                                             |
-| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, densify, scale, proxies, holdout, light, drop, smoke, planar. |
-| [`extensions/track_solve/`](../extensions/track_solve/)   | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version.     |
-| [`extensions/smoke/`](../extensions/smoke/)               | Smoke over Footage: the Smoke tab of the Movie Clip Editor. It bundles `tracksolve` and works on Auto Track's solve.   |
-| [`bin/`](../bin/)                                         | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                        |
-| [`tools/build.py`](../tools/build.py)                     | Builds every extension and the extension repository into `dist/`.                                                      |
-| [`tools/install-blender.sh`](../tools/install-blender.sh) | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                          |
-| [`tests/`](../tests/)                                     | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                     |
+| Path                                                      | What it holds                                                                                                                  |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| [`blender_tools/`](../blender_tools/)                     | The shared package. It is built into a wheel that every extension bundles.                                                     |
+| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, densify, scale, proxies, holdout, light, drop, smoke, planar, export. |
+| [`extensions/track_solve/`](../extensions/track_solve/)   | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version.             |
+| [`extensions/smoke/`](../extensions/smoke/)               | Smoke over Footage: the Smoke tab of the Movie Clip Editor. It bundles `tracksolve` and works on Auto Track's solve.           |
+| [`bin/`](../bin/)                                         | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                                |
+| [`tools/build.py`](../tools/build.py)                     | Builds every extension and the extension repository into `dist/`.                                                              |
+| [`tools/install-blender.sh`](../tools/install-blender.sh) | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                                  |
+| [`tests/`](../tests/)                                     | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                             |
 
 `blender_tools` modules:
 
@@ -234,6 +234,19 @@ bilinear filtering, as Nuke's STMap node does, and `lens.round_trip` measures
 the pair. [`lens_maps`](../blender_tools/lens_maps.py) writes the EXRs through
 Blender's own image writer in the `Non-Color` colour space, so the stored values
 are the map's, and undistorts each frame with the same `sample`.
+
+## Export
+
+`bin/export` writes the lens maps, then
+[`tracksolve/export.py`](../tracksolve/export.py) writes the hand-off. No
+exporter reads Blender's Camera Solver constraint, so a temporary camera takes a
+key of the solved camera's place on every frame, its Euler angles kept
+continuous between keys. Its data is the canvas camera: the solved focal, the
+sensor widened by the canvas's factor, and the principal point's offset from the
+footage's centre as a shift, in canvas widths and of opposite sign. Alembic and
+USD take the vertical aperture from the scene's render aspect, so the scene has
+the canvas size while they write. The FBX exporter thins baked keys unless told
+not to, which bends a handheld path by pixels between the keys it keeps.
 
 ## Planar tracking
 

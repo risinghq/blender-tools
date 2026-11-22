@@ -1,12 +1,13 @@
 """Set a solved clip's distortion, or check bin/lens's maps of it.
 
-blender -b SOLVED.blend -P lens_node.py -- set OUT.blend K1 K2 K3
+blender -b SOLVED.blend -P lens_node.py -- set OUT.blend K1 K2 K3 [DX DY]
 blender -b SOLVED.blend -P lens_node.py -- compare REPORT.json SCRATCH
 
-set gives the clip's polynomial lens the coefficients and saves the file
-to OUT.blend. compare reads the ST-maps REPORT.json names back from their
-EXR files and prints "LENS " and the distance in pixels a grid of points
-lands from where it started through the undistort map after the
+set gives the clip's polynomial lens the coefficients, moves its
+principal point by DX and DY pixels, and saves the file to OUT.blend.
+compare reads the ST-maps REPORT.json names back from their EXR files
+and prints "LENS " and the distance in pixels a grid of points lands
+from where it started through the undistort map after the
 redistort map, and the distance from the maps to Blender's Movie
 Distortion node in each direction: an image whose pixels hold their own
 position, through the node, holds the map. The node's output is the
@@ -30,10 +31,12 @@ from blender_tools.lens_maps import clip_lens, read_image  # noqa: E402
 EDGE = 2
 
 
-def set_lens(clip, out, *terms):
+def set_lens(clip, out, k1, k2, k3, dx=0, dy=0):
     camera = clip.tracking.camera
     camera.distortion_model = "POLYNOMIAL"
-    camera.k1, camera.k2, camera.k3 = map(float, terms)
+    camera.k1, camera.k2, camera.k3 = float(k1), float(k2), float(k3)
+    x, y = camera.principal_point_pixels
+    camera.principal_point_pixels = (x + float(dx), y + float(dy))
     bpy.ops.wm.save_as_mainfile(filepath=out)
 
 

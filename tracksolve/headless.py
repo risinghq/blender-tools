@@ -16,6 +16,7 @@ from . import planar as planars
 from .densify import densify, densify_wall
 from .drop import drop_objects
 from .editor import save_blend
+from .export import export_scene
 from .layout import add_holdout, set_proxies
 from .lengths import RECTANGLES
 from .pipeline import track_clip
@@ -34,6 +35,7 @@ from .smoke import add_smoke
 from .summary import (
     densify_lines,
     drop_lines,
+    export_lines,
     found_lines,
     holdout_lines,
     lens_lines,
@@ -266,6 +268,15 @@ def lens(job):
     return report
 
 
+def export(job):
+    scene, clip = _solved()
+    report = write_lens(clip, job)
+    report["scene"] = export_scene(scene, clip, job)
+    for line in lens_lines(report) + export_lines(report["scene"]):
+        say(line)
+    return report
+
+
 def preview_step(job):
     scene, clip = _solved()
     frames = preview(scene, job["video"], job["sheet"], job["samples"], job["percentage"])
@@ -354,6 +365,7 @@ COMMANDS = {
     "preview": preview_step,
     "render": render_step,
     "lens": lens,
+    "export": export,
     "planar": planar,
 }
 

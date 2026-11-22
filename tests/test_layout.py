@@ -228,6 +228,19 @@ def test_rerunning_drop_replaces_legacy_cubes(ground):
     assert roles["dropped"]["objects"] == 3, roles
 
 
+def test_smoke_from_a_clicked_point_on_the_floor_rises(ground):
+    blend, _ = oriented(ground, "smoke")
+    truth = json.loads(ground[1].read_text())
+    click = true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0]
+
+    at = ",".join(f"{v:.3f}" for v in click)
+    report = done("smoke", blend, "--at", 1, at, "--radius", 0.08, "--voxel", 0.04, "--no-noise")
+
+    assert report["emitter"]["clicked"] is True, report["emitter"]
+    assert report["plume"]["top"] > 0.3, report["plume"]
+    assert blend.with_name("smoke-smoke").is_dir()
+
+
 @pytest.mark.parametrize(
     "surfaced, calls, refusals",
     [
@@ -298,6 +311,7 @@ def test_shell_layout_steps_refuse_with_exit_2_and_leave_the_file(ground):
         ["proxy", "--planes", "1"],
         ["holdout", "--frame", 1, "--footprint", "100,60", "200,60", "200,110", "--height", 1],
         ["drop", "--object", "Nothing"],
+        ["smoke", "--at", 1, "100,60"],
     ]:
         proc = shell(name, target, *args)
         assert proc.returncode == REFUSED, proc.stdout + proc.stderr

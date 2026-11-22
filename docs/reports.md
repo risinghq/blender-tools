@@ -203,6 +203,22 @@ sunk through the surface.
 | `colliders` | The surface, walls and holdouts the bodies fell among, each with its `collision_shape`.                                                                                                                                            |
 | `cubes`     | Each body: its `name`, `prototype`, `scale`, `collision_shape`, `start` and `rotation` (a quaternion) on the first frame, `rest`, where it is on the last frame, `lowest`, its lowest point's height, and whether it is `resting`. |
 
+## Smoke report
+
+`bin/smoke` writes `clip-smoke.json`, in its `units`. `warning` says when the
+scene has no scale, when the domain holds no smoke on the last frame, or when
+smoke leaves the domain's top on frames that show it. `kind` (`smoke`, `fire` or
+`both`) and `density`, the volume material's, are the options it ran with,
+`frames` the first and last frame of the bake and `bake_seconds` its time.
+
+| Key           | Meaning                                                                                                                                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `emitter`     | The emitter's `name`, whether it was `clicked` or is an object, whether it `moves`, and the `low` and `high` corners of its path over the clip.                                                |
+| `domain`      | Its `centre` and `size`, the `resolution` in voxels along its longest side, the `voxel` size, whether `noise` adds detail, and the `cache` folder, relative to the `.blend`.                   |
+| `colliders`   | The walls, holdouts and dropped bodies the smoke flows around. The domain's floor is the surface.                                                                                              |
+| `plume`       | On the last frame: the `top` of the smoke, and the domain sides it `reaches` of `top`, `left`, `right`, `front` and `back`. Smoke that reaches a side leaves the domain; `null` with no smoke. |
+| `top_in_view` | How many frames' cameras see the domain's top above the emitter, where smoke leaving it would show a flat cut.                                                                                 |
+
 ## Render report
 
 `bin/render` writes `clip-render.json` in its output folder. `frames` is the

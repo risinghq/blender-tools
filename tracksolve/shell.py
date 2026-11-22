@@ -1,5 +1,5 @@
 """bin/surface, bin/scale, bin/proxy, bin/holdout, bin/light, bin/drop,
-bin/preview, bin/render and bin/lens: the steps after the solve, run in headless
+bin/smoke, bin/preview, bin/render and bin/lens: the steps after the solve, run in headless
 Blender on the .blend bin/track wrote. Plain Python, no bpy."""
 
 import argparse
@@ -17,6 +17,14 @@ HOLDOUT_SHAPES = ("box", "cylinder")
 PREVIEW_DEFAULTS = {"samples": 16, "percentage": 50}
 RENDER_DEFAULTS = {"samples": 64, "percentage": 100}
 REFERENCE_DEFAULTS = {"albedo": 0.8, "ambient": 0.3}
+SMOKE_KINDS = ("smoke", "fire", "both")
+SMOKE_DEFAULTS = {
+    "radius": (0.05, "the clicked emitter's radius in the scene's units"),
+    "voxel": (0.01, "the simulation's cell size"),
+    "around": (0.2, "the domain's reach beyond the emitter's path at the sides"),
+    "above": (0.6, "the domain's reach above the emitter's path"),
+    "density": (20.0, "the smoke material's density"),
+}
 
 
 def _surface(parser):
@@ -186,6 +194,38 @@ def _drop_source(args):
         args["source"] = None
         return None
     args["source"] = {kind: name, "from": path.resolve() if path else None}
+    return None
+
+
+def _smoke(parser):
+    parser.description = (
+        "Emit smoke from a point clicked on the surface or from an object, bake it in a "
+        "domain around the emitter with the surface, proxies, holdouts and dropped bodies "
+        "as colliders, and set the render up to lay it over the footage."
+    )
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--at",
+        nargs=2,
+        metavar=("F", "X,Y"),
+        help="a frame and a point on the surface in pixels from the frame's top left",
+    )
+    source.add_argument("--object", metavar="NAME", help="emit from this mesh object")
+    parser.add_argument("--kind", choices=SMOKE_KINDS, default="smoke", help="default smoke")
+    for key, (value, text) in SMOKE_DEFAULTS.items():
+        parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
+    parser.add_argument(
+        "--no-noise", dest="noise", action="store_false", help="bake without the noise upres"
+    )
+
+
+def _smoke_error(args):
+    if args["at"]:
+        try:
+            args["at"] = _frame_points(args["at"])
+        except argparse.ArgumentTypeError as e:
+            return str(e)
+    args["emitter"] = args.pop("object")
     return None
 
 
@@ -433,6 +473,7 @@ STEPS = {
     "holdout": (_holdout, ("report", "-holdout.json")),
     "light": (_light, ("report", "-light.json")),
     "drop": (_drop, ("report", "-drop.json")),
+    "smoke": (_smoke, ("report", "-smoke.json")),
     "preview": (
         _preview,
         ("report", "-preview.json"),
@@ -488,6 +529,10 @@ def arguments(name, argv):
             parser.error(error)
     if name == "drop":
         error = _drop_source(args)
+        if error:
+            parser.error(error)
+    if name == "smoke":
+        error = _smoke_error(args)
         if error:
             parser.error(error)
     if name == "light":

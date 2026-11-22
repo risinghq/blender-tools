@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 
 from blender_tools.runner import binary  # noqa: E402
 
-ADDONS = {"track_solve": ["tracksolve"]}
+ADDONS = {"track_solve": ["tracksolve"], "smoke": ["tracksolve"]}
 SHARED = "blender_tools"
 WHEEL_PROJECT = """\
 [project]
@@ -99,11 +99,11 @@ def stage_addon(addon, packages, stamp, built, scratch):
 
 
 def blender(*args):
-    subprocess.run(
-        [binary(), "-b", "--factory-startup", "--command", "extension", *args],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
+    command = [binary(), "-b", "--factory-startup", "--command", "extension", *args]
+    run = subprocess.run(command, capture_output=True, text=True)
+    if run.returncode:
+        # Blender prints a manifest error to stdout, not stderr.
+        sys.exit(f"{' '.join(command)} failed:\n{run.stdout}{run.stderr}")
 
 
 def build(out):

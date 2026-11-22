@@ -22,8 +22,10 @@ surface. It stands planes and boxes in for the real floor, walls and objects,
 then drops cubes or any objects among them as rigid bodies and renders them over
 the footage: real objects hide them and catch their shadows. It lights them as
 the room was lit: from the room the footage shows, or from hard shadows, at the
-level of a white sheet clicked on the footage. It also pins an image or a video
-to a flat thing in the footage, such as a phone or monitor screen.
+level of a white sheet clicked on the footage. It bakes smoke or fire rising
+from a clicked point or a falling object, flowing around the real objects. It
+also pins an image or a video to a flat thing in the footage, such as a phone or
+monitor screen.
 
 ## Install
 
@@ -243,6 +245,29 @@ result.
 
 `bin/light` and the panel's Light section light the CG as the room was lit.
 [docs/light.md](docs/light.md) says how.
+
+## Add smoke or fire
+
+The Smoke over Footage extension, and `bin/smoke`, bake Mantaflow smoke on a
+solved clip with a surface. The proxies, holdouts and dropped bodies stop it.
+
+```sh
+bin/smoke out/clip.blend --at 100 1100,900
+bin/smoke out/clip.blend --object "Cube 01" --kind fire --voxel 0.02
+bin/render out/clip.blend --frames 1 48
+```
+
+- `--at F X,Y` emits from a point clicked on the surface on frame F, from the
+  top left, `--radius` across; `--object NAME` emits from that mesh as it moves.
+- `--kind` is `smoke`, `fire` or `both`. `--density` sets how thick it looks,
+  and `--no-noise` skips the detail pass.
+- The domain reaches `--around` past the emitter's path and `--above` over it,
+  in metres. `--voxel` is the cell size: 0.01 m is the default, and 0.02 m bakes
+  about eight times faster to try a setup.
+- The bake goes to `clip-smoke/` beside the `.blend`. The report warns when the
+  smoke leaves the domain's top where the camera sees it: raise `--above`.
+- In Blender, the Movie Clip Editor's Smoke tab has the same settings, Click
+  Emitter, Emit from Object and Clear Smoke.
 
 ## Pin an image to a flat thing
 

@@ -198,6 +198,23 @@ def drop_lines(drop):
     return lines
 
 
+def smoke_lines(smoke):
+    unit = _unit(smoke)
+    domain = smoke["domain"]
+    size = " x ".join(_n(v) for v in domain["size"])
+    lines = [
+        f"{smoke['kind'].capitalize()} from {smoke['emitter']['name']}",
+        f"Domain {size} {unit}, {domain['resolution']} voxels across, "
+        f"baked in {smoke['bake_seconds']:.0f} s",
+    ]
+    if smoke["plume"]:
+        top = _n(smoke["plume"]["top"])
+        lines.append(f"Top of the plume on frame {smoke['frames'][1]}: {top} {unit}")
+    if smoke["warning"]:
+        lines.append(f"Warning: {smoke['warning']}")
+    return lines
+
+
 def _rgb(values):
     return ", ".join(f"{v:.4f}" for v in values)
 

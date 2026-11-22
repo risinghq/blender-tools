@@ -1,0 +1,21 @@
+schema_version = "1.0.0"
+
+id = "smoke"
+name = "Smoke over Footage"
+tagline = "Bake smoke or fire on a solved clip and lay it over the footage"
+maintainer = "blender-tools contributors"
+type = "add-on"
+tags = ["Physics", "Render"]
+
+blender_version_min = "5.3.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+[build]
+paths_exclude_pattern = [
+  "__pycache__/",
+  "/tracksolve/command.py",
+  "/tracksolve/headless.py",
+  "/tracksolve/planar_command.py",
+  "/tracksolve/shell.py",
+]

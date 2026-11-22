@@ -10,8 +10,9 @@ package, `blender_tools`.
 | Path                                                      | What it holds                                                                                                          |
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | [`blender_tools/`](../blender_tools/)                     | The shared package. It is built into a wheel that every extension bundles.                                             |
-| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, densify, scale, proxy, holdout, light, drop and planar steps. |
+| [`tracksolve/`](../tracksolve/)                           | Auto Track: tracking, solving, the verdict, the surface, densify, scale, proxies, holdout, light, drop, smoke, planar. |
 | [`extensions/track_solve/`](../extensions/track_solve/)   | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version.     |
+| [`extensions/smoke/`](../extensions/smoke/)               | Smoke over Footage: the Smoke tab of the Movie Clip Editor. It bundles `tracksolve` and works on Auto Track's solve.   |
 | [`bin/`](../bin/)                                         | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                        |
 | [`tools/build.py`](../tools/build.py)                     | Builds every extension and the extension repository into `dist/`.                                                      |
 | [`tools/install-blender.sh`](../tools/install-blender.sh) | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                          |
@@ -430,6 +431,32 @@ distortion does not fold it back into the frame from past the lens's edge. Each
 body starts at the drop height, or higher until the first frame does not show
 it. The surface, the walls and the holdouts are the passive colliders of the
 bake.
+
+## Smoke
+
+[`smoke`](../tracksolve/smoke.py) bakes Mantaflow smoke, fire or both from a
+point clicked on the surface or from a mesh, such as a dropped body. It lives in
+`tracksolve` because it builds on the surface, scale, layout and render setup;
+the Smoke over Footage extension bundles that package and keeps its settings in
+`Scene.tracksolve_smoke`, apart from Auto Track's.
+
+1. A click is cast onto the surface and becomes a short cylinder of the
+   emitter's radius, hidden from the render. An object emits from its surface,
+   and a moving one hands its velocity to the smoke.
+2. The domain is a box around the emitter's path over the clip: its floor on the
+   surface, `around` past the path at the sides and `above` over its top. Its
+   longest side divided by the voxel size is the resolution, refused above 512.
+   Only its floor collides, so smoke leaves the other sides as in open air.
+3. The walls, holdouts and dropped bodies become colliders. The bake writes
+   OpenVDB to `BLEND-smoke/` beside the `.blend`, with noise at twice the
+   resolution unless turned off, and runs in that folder: Mantaflow's noise
+   writes a 24 MB tile to the working directory.
+4. The volume is a Principled Volume; fire adds blackbody emission. Cycles gets
+   as many volume bounces as bounces, so thick grey smoke scatters light as real
+   smoke does instead of rendering sooty.
+5. The report reads the last frame's density for the plume's top and the domain
+   sides it reaches, and warns when smoke leaves the top on frames that show it.
+   A new bake or Clear Smoke removes the last one, its modifiers and its cache.
 
 ## Light
 

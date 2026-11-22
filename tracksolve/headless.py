@@ -30,6 +30,7 @@ from .scene import (
     stored,
 )
 from .sheet import contact_sheet, track_labels
+from .smoke import add_smoke
 from .summary import (
     densify_lines,
     drop_lines,
@@ -40,6 +41,7 @@ from .summary import (
     planar_lines,
     proxy_lines,
     scale_lines,
+    smoke_lines,
     surface_lines,
 )
 from .surface import clicked_scale, find_surface, rectangle_surface, set_scale, set_surface
@@ -231,6 +233,31 @@ def drop(job):
     return report
 
 
+def smoke(job):
+    scene, clip = _solved()
+    at = None
+    if job.get("at"):
+        frame, point = job["at"]
+        at = (frame, _bottom_left(clip, [point])[0])
+    report = add_smoke(
+        scene,
+        clip,
+        at,
+        job.get("emitter"),
+        job["kind"],
+        job["radius"],
+        job["voxel"],
+        job["around"],
+        job["above"],
+        job["density"],
+        job["noise"],
+    )
+    for line in smoke_lines(report):
+        say(line)
+    save_blend(bpy.data.filepath)
+    return report
+
+
 def lens(job):
     _, clip = _solved()
     report = write_lens(clip, job)
@@ -323,6 +350,7 @@ COMMANDS = {
     "holdout": holdout,
     "light": light,
     "drop": drop,
+    "smoke": smoke,
     "preview": preview_step,
     "render": render_step,
     "lens": lens,

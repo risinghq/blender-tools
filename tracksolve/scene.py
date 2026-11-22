@@ -21,6 +21,7 @@ COLLISION_KEY = "tracksolve_collision"
 LIGHT_KEY = "tracksolve_light"
 GRAIN_KEY = "tracksolve_grain"
 SHUTTER_KEY = "tracksolve_shutter"
+SMOKE_KEY = "tracksolve_smoke"
 ORIGIN = "origin"
 SURFACE = "surface"
 DROPPED = "dropped"
@@ -29,6 +30,8 @@ PROXY = "proxy"
 HOLDOUT = "holdout"
 RENDER = "render"
 LIGHT = "light"
+SMOKE_DOMAIN = "smoke domain"
+SMOKE_EMITTER = "smoke emitter"
 
 
 def load_clip(path):

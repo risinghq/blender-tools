@@ -8,6 +8,7 @@ import bpy
 
 from blender_tools.sheet import changed, render_sheet, write_video
 
+from .grain_nodes import add_grain, plate_grain
 from .light import apply_light
 from .scene import RENDER, tag, tagged
 
@@ -26,11 +27,12 @@ PASSES = (
 )
 
 
-def _compositor(scene, clip):
+def _compositor(scene, clip, grain):
     """render over clip: the render and its caught shadows get the clip's
-    lens distortion, the clip is scaled to the render size and darkened by
-    the shadows, and the render goes on top. The scene's shadow catcher
-    pass must be on."""
+    lens distortion and the render the plate's grain, the clip is scaled
+    to the render size and darkened by the shadows, and the render goes on
+    top. The scene's shadow catcher pass must be on. grain is what
+    plate_grain measured, or None for none."""
     found = tagged(RENDER, bpy.data.node_groups)
     for tree in found:
         bpy.data.node_groups.remove(tree)
@@ -64,12 +66,18 @@ def _compositor(scene, clip):
     links.new(fit.outputs["Image"], _socket(shadowed.inputs, "A_Color"))
     links.new(shadow_distort.outputs["Image"], _socket(shadowed.inputs, "B_Color"))
     links.new(_socket(shadowed.outputs, "Result_Color"), over.inputs["Background"])
-    links.new(distort.outputs["Image"], over.inputs["Foreground"])
+    foreground = distort.outputs["Image"]
+    if grain:
+        foreground = add_grain(tree, foreground, grain)
+    links.new(foreground, over.inputs["Foreground"])
     links.new(over.outputs["Image"], out.inputs[0])
     for i, node in enumerate((movie, layers, fit, distort, shadowed, shadow_distort, over, out)):
         node.location = (220 * (i // 2), -200 * (i % 2))
     _passes_output(tree, layers, over)
     scene.compositing_node_group = tree
+    # Blender 5.3's GPU compositor overwrites the plate with garbage when a
+    # Blur node reads the grain's noise, a shader node field.
+    scene.render.compositor_device = "CPU"
     return tree
 
 
@@ -147,7 +155,7 @@ def setup_render(scene, clip):
     _passes(scene)
     _output(scene)
     apply_light(scene, clip)
-    _compositor(scene, clip)
+    _compositor(scene, clip, plate_grain(scene, clip))
 
 
 def _ready(scene):
@@ -180,7 +188,7 @@ def render(scene, passes, comp, first, last, samples, percentage):
             f"{scene.frame_start} to {scene.frame_end}"
         )
     _passes(scene)
-    tree = _compositor(scene, scene.active_clip)
+    tree = _compositor(scene, scene.active_clip, plate_grain(scene, scene.active_clip))
     for folder in (Path(passes), Path(comp)):
         shutil.rmtree(folder, ignore_errors=True)
         folder.mkdir(parents=True)

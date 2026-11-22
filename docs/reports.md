@@ -210,6 +210,15 @@ first and last frame rendered, `samples` the Cycles samples and `resolution` the
 frame size in pixels. `passes` and `comp` give each frame folder's `folder` and
 the `count` of frames in it.
 
+`grain` is the plate's grain the composite gives the CG, or `null` for a movie
+clip. It is measured on the plate's sRGB code values over 255, where an image is
+flat: the residual from a 2-pixel gaussian blur has a `spread` (its standard
+deviation) and a `lag` (its correlation with the next pixel), each the median
+over the `frames` read. `size` is the Blur node size whose blurred white noise
+has the nearest lag, and `amplitude` the noise amplitude that matches the
+spread. `footage` is the plate's first frame; the grain is measured again when
+it changes. The `CG` pass stays clean.
+
 Each EXR in `passes` is multipart, one part per layer, with colour in half float
 and `Depth` and `Vector` in full float. `Composite` is the CG over the plate as
 the compositor lays it, with the plate's lens distortion. The rest are the CG's

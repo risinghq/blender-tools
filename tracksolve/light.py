@@ -32,10 +32,9 @@ from mathutils.bvhtree import BVHTree
 from mathutils.geometry import convex_hull_2d
 
 from blender_tools import panorama
-from blender_tools import plate as plates
-from blender_tools.footage import SCENE_LINEAR, Frames, to_srgb, write_panorama
+from blender_tools.footage import SCENE_LINEAR, plate_frames, to_srgb, write_panorama
 from blender_tools.lens import sample
-from blender_tools.lens_maps import clip_lens, read_image, sequence_files
+from blender_tools.lens_maps import clip_lens, read_image
 from blender_tools.sheet import changed, write_png
 
 from . import plane, rays, shadows
@@ -586,17 +585,6 @@ def clear_light(scene):
             blocks.remove(block)
 
 
-def _plate_frames(clip):
-    """The clip's frame files and the reader of their colour space, which
-    plate.json names, or the clip's own setting for a clip that is not a
-    plate."""
-    files = sequence_files(clip)
-    plate = plates.read(files[0])
-    if plate:
-        return files, Frames(plate["plate"]["colour_space"]), "plate.json"
-    return files, Frames(clip.colorspace_settings.name), "clip"
-
-
 def _frame_file(clip, files, frame):
     return files[frame - clip.frame_start]
 
@@ -662,7 +650,7 @@ def _plate_colour(scene, clip, frame, points):
     """The plate's scene-linear colour at points, averaged over up to
     SAMPLE_FRAMES frames spread over those that show every point and no
     holdout before any, with frame among them when it is one."""
-    files, reader, source = _plate_frames(clip)
+    files, reader, source = plate_frames(clip)
     lens = clip_lens(clip)
     cameras = _cameras(scene, clip)
     tree, _ = _tree(tagged(HOLDOUT))
@@ -1155,7 +1143,7 @@ def _bake(scene, clip):
             hit = tree.ray_cast(origin, Vector(d))
             if hit[0] is not None:
                 points[i] = hit[0]
-    files, reader, _ = _plate_frames(clip)
+    files, reader, _ = plate_frames(clip)
     lens = clip_lens(clip)
     size = np.array(clip.size, float)
     total = np.zeros((len(points), 3))

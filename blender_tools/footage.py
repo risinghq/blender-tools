@@ -11,7 +11,8 @@ import bpy
 import numpy as np
 from mathutils import Color
 
-from .lens_maps import RAW, write_image
+from . import plate as plates
+from .lens_maps import RAW, sequence_files, write_image
 
 SRGB = "sRGB"
 SCENE_LINEAR = "Linear Rec.709"
@@ -59,6 +60,17 @@ class Frames:
             self.cache.pop(next(iter(self.cache)))
         self.cache[path] = pixels
         return pixels
+
+
+def plate_frames(clip):
+    """The clip's frame files, the Frames reader of their colour space, and
+    where that came from: plate.json, or the clip's own setting for a clip
+    that is not a plate."""
+    files = sequence_files(clip)
+    plate = plates.read(files[0])
+    if plate:
+        return files, Frames(plate["plate"]["colour_space"]), "plate.json"
+    return files, Frames(clip.colorspace_settings.name), "clip"
 
 
 def to_srgb(linear):

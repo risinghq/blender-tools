@@ -1,5 +1,5 @@
 """bin/surface, bin/scale, bin/proxy, bin/holdout, bin/light, bin/drop,
-bin/preview and bin/lens: the steps after the solve, run in headless
+bin/preview, bin/render and bin/lens: the steps after the solve, run in headless
 Blender on the .blend bin/track wrote. Plain Python, no bpy."""
 
 import argparse
@@ -15,6 +15,7 @@ DROP_RANGES = {"tilt": 180.0, "spin": 360.0}
 PROXY_MARGIN = 0.05
 HOLDOUT_SHAPES = ("box", "cylinder")
 PREVIEW_DEFAULTS = {"samples": 16, "percentage": 50}
+RENDER_DEFAULTS = {"samples": 64, "percentage": 100}
 REFERENCE_DEFAULTS = {"albedo": 0.8, "ambient": 0.3}
 
 
@@ -396,6 +397,25 @@ def _preview(parser):
         parser.add_argument(f"--{key}", type=type(value), default=value, help=f"default {value}")
 
 
+def _render(parser):
+    parser.description = (
+        "Render the composite and every pass a comp needs, as multilayer EXR "
+        "frames, and the composite as PNG frames."
+    )
+    for key, value in RENDER_DEFAULTS.items():
+        parser.add_argument(f"--{key}", type=type(value), default=value, help=f"default {value}")
+    parser.add_argument(
+        "--frames",
+        nargs=2,
+        type=int,
+        metavar=("FIRST", "LAST"),
+        help="the frames to render (default: the whole clip)",
+    )
+    parser.add_argument(
+        "--out", type=Path, help="output folder (default: BLEND-render next to the .blend)"
+    )
+
+
 def _lens(parser):
     parser.description = (
         "Write the solved lens as ST-maps that undistort and redistort, the clip "
@@ -418,6 +438,12 @@ STEPS = {
         ("report", "-preview.json"),
         ("video", "-preview.mp4"),
         ("sheet", "-preview.png"),
+    ),
+    "render": (
+        _render,
+        ("report", "-render.json"),
+        ("passes", "-passes"),
+        ("comp", "-comp"),
     ),
     "lens": (
         _lens,

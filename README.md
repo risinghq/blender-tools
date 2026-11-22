@@ -168,6 +168,7 @@ bin/proxy out/clip.blend --planes 1 --margin 0.05
 bin/holdout out/clip.blend --frame 1 --footprint 1360,585 1520,637 1630,610 --top-frame 116 --top 1470,595
 bin/drop out/clip.blend --count 12 --size 0.06
 bin/preview out/clip.blend
+bin/render out/clip.blend --frames 1 48
 ```
 
 - `bin/surface --find` ranks up to 5 planes and prints each one's points, RMS,
@@ -204,6 +205,12 @@ bin/preview out/clip.blend
   Without a scale it warns that gravity and sizes are not physical.
 - `bin/preview` renders `clip-preview.mp4` at half resolution with 16 samples,
   and `clip-preview.png`, a contact sheet of nine frames of the composite.
+- `bin/render` renders the clip at full resolution with 64 samples into
+  `clip-render/`: one multilayer EXR per frame in `clip-passes/`, holding the
+  composite and the undistorted CG with its holdout alpha, the caught shadow,
+  AO, depth and vectors, and the composite as 16-bit PNGs in `clip-comp/`.
+  `--frames FIRST LAST`, `--samples` and `--percentage` narrow it. Render
+  Animation in Blender writes the same EXRs.
 
 A command that cannot run says why, exits with status 2 and leaves the `.blend`
 as it was. Each command's `--help` lists its options.

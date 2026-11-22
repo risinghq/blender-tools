@@ -19,7 +19,7 @@ from .editor import save_blend
 from .layout import add_holdout, set_proxies
 from .lengths import RECTANGLES
 from .pipeline import track_clip
-from .render import preview
+from .render import preview, render
 from .scene import FOUND_KEY, SURFACE_KEY, load_clip, match_scene, stored
 from .sheet import contact_sheet, track_labels
 from .summary import (
@@ -247,6 +247,25 @@ def preview_step(job):
     }
 
 
+def render_step(job):
+    scene, _ = _solved()
+    first, last = job["frames"] or (scene.frame_start, scene.frame_end)
+    exrs, pngs = render(
+        scene, job["passes"], job["comp"], first, last, job["samples"], job["percentage"]
+    )
+    pct = job["percentage"] / 100
+    return {
+        "passes": {"folder": job["passes"], "count": len(exrs)},
+        "comp": {"folder": job["comp"], "count": len(pngs)},
+        "frames": [first, last],
+        "samples": job["samples"],
+        "resolution": [
+            round(scene.render.resolution_x * pct),
+            round(scene.render.resolution_y * pct),
+        ],
+    }
+
+
 def _planar_clip(job):
     """The scene and clip the planar step works on: the open file's, or the
     clip the job names loaded into an empty scene."""
@@ -295,6 +314,7 @@ COMMANDS = {
     "light": light,
     "drop": drop,
     "preview": preview_step,
+    "render": render_step,
     "lens": lens,
     "planar": planar,
 }

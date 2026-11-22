@@ -203,6 +203,22 @@ sunk through the surface.
 | `colliders` | The surface, walls and holdouts the bodies fell among, each with its `collision_shape`.                                                                                                                                            |
 | `cubes`     | Each body: its `name`, `prototype`, `scale`, `collision_shape`, `start` and `rotation` (a quaternion) on the first frame, `rest`, where it is on the last frame, `lowest`, its lowest point's height, and whether it is `resting`. |
 
+## Render report
+
+`bin/render` writes `clip-render.json` in its output folder. `frames` is the
+first and last frame rendered, `samples` the Cycles samples and `resolution` the
+frame size in pixels. `passes` and `comp` give each frame folder's `folder` and
+the `count` of frames in it.
+
+Each EXR in `passes` is multipart, one part per layer, with colour in half float
+and `Depth` and `Vector` in full float. `Composite` is the CG over the plate as
+the compositor lays it, with the plate's lens distortion. The rest are the CG's
+own passes, undistorted, as a comp redistorts them with the
+[lens maps](#lens-report): `CG`, whose alpha is the holdout matte,
+`Shadow Catcher`, the factor the plate is multiplied by where CG shadows it,
+`AO`, `Depth` in scene units, and `Vector`, the motion to the previous and the
+next frame in pixels. The 16-bit PNGs in `comp` are the composite.
+
 ## Planar report
 
 `bin/planar` writes `clip-planar.json`. Pixels are image pixels from the top

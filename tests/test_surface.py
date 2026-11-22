@@ -225,3 +225,43 @@ def test_dropped_cubes_rest_on_the_surface_and_a_second_drop_replaces_the_first(
     assert preview["resolution"] == [160, 90]
     assert blend.with_name("drop-preview.mp4").stat().st_size > 0
     assert blend.with_name("drop-preview.png").stat().st_size > 0
+
+    out = shell("render", blend, "--frames", 0, 2, "--out", blend.parent)
+    assert out.returncode == REFUSED, out.stdout + out.stderr
+    render = done(
+        "render", blend, "--frames", 1, 2, "--samples", 2, "--percentage", 25, "--out", blend.parent
+    )
+    assert render["resolution"] == [160, 90]
+    assert render["passes"]["count"] == render["comp"]["count"] == 2
+    exrs = sorted(blend.with_name("drop-passes").glob("*.exr"))
+    assert len(exrs) == 2
+    layers = {name.rsplit(".", 1)[0] for name in _exr_channels(exrs[0])}
+    assert layers == {"Composite", "CG", "Shadow Catcher", "AO", "Depth", "Vector"}, layers
+    assert len(list(blend.with_name("drop-comp").glob("*.png"))) == 2
+
+
+def _exr_channels(path):
+    """The channel names an OpenEXR file's headers list, over every part of
+    a multipart file. Each header is a run of attributes, name, type, size
+    and value, ended by a null byte; a multipart file ends its headers with
+    an empty one."""
+    data = path.read_bytes()
+    multipart = data[5] & 0x10
+    names, at = [], 8
+    while data[at] != 0:
+        while data[at] != 0:
+            name_end = data.index(b"\0", at)
+            type_end = data.index(b"\0", name_end + 1)
+            size = int.from_bytes(data[type_end + 1 : type_end + 5], "little")
+            value = data[type_end + 5 : type_end + 5 + size]
+            if data[at:name_end] == b"channels":
+                i = 0
+                while value[i] != 0:
+                    end = value.index(b"\0", i)
+                    names.append(value[i:end].decode())
+                    i = end + 1 + 16
+            at = type_end + 5 + size
+        at += 1
+        if not multipart:
+            break
+    return names

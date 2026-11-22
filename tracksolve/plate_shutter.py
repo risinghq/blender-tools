@@ -3,8 +3,7 @@ stored on the scene for the render's motion blur."""
 
 import numpy as np
 
-from blender_tools.footage import plate_frames, to_srgb
-from blender_tools.lens_maps import sequence_files
+from blender_tools.footage import footage_key, plate_frames, to_srgb
 
 from .motion_blur import MOVING, STILL, blur_length, shutter
 from .scene import SHUTTER_KEY, store, stored
@@ -75,7 +74,7 @@ def plate_shutter(scene, clip):
     when none is or the footage changed. Its shutter is ASSUMED, and
     measured false, for a movie clip or one that gives nothing to
     measure."""
-    footage = str(sequence_files(clip)[0].resolve()) if clip.source == "SEQUENCE" else None
+    footage = footage_key(clip)
     found = stored(scene, SHUTTER_KEY)
     if found is None or found.get("footage") != footage:
         measured = measure(clip) if footage else None

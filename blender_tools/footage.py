@@ -7,6 +7,8 @@ conversion. A float frame is converted to scene linear by Blender as it
 loads it, from the colour space set on the image.
 """
 
+import hashlib
+
 import bpy
 import numpy as np
 from mathutils import Color
@@ -71,6 +73,16 @@ def plate_frames(clip):
     if plate:
         return files, Frames(plate["plate"]["colour_space"]), "plate.json"
     return files, Frames(clip.colorspace_settings.name), "clip"
+
+
+def footage_key(clip):
+    """The SHA-256 of an image sequence's first frame, None for a movie:
+    what a measurement of the plate is stored against. It survives the
+    plate being copied to another folder or host, and changes with the
+    footage."""
+    if clip.source != "SEQUENCE":
+        return None
+    return hashlib.sha256(sequence_files(clip)[0].read_bytes()).hexdigest()
 
 
 def to_srgb(linear):

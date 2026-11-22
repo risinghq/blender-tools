@@ -239,14 +239,20 @@ first and last frame rendered, `samples` the Cycles samples and `resolution` the
 frame size in pixels. `passes` and `comp` give each frame folder's `folder` and
 the `count` of frames in it.
 
+A render with `--hosts` adds `hosts`: for each host the `batches` it rendered as
+`[first, last]` pairs, its `seconds` of work, and `failed`, the error that
+stopped it, or `null`. This host measures `grain` and `shutter` before the
+batches start, so every host renders with the same values.
+
 `grain` is the plate's grain the composite gives the CG, or `null` for a movie
 clip. It is measured on the plate's sRGB code values over 255, where an image is
 flat: the residual from a 2-pixel gaussian blur has a `spread` (its standard
 deviation) and a `lag` (its correlation with the next pixel), each the median
 over the `frames` read. `size` is the Blur node size whose blurred white noise
 has the nearest lag, and `amplitude` the noise amplitude that matches the
-spread. `footage` is the plate's first frame; the grain is measured again when
-it changes. The `CG` pass stays clean.
+spread. `footage` is the SHA-256 of the plate's first frame; the grain is
+measured again when it changes, not when the plate moves. The `CG` pass stays
+clean.
 
 `shutter` is the fraction of a frame the plate's shutter is open, which sets the
 render's motion blur. A phone writes no exposure time into its video, so the

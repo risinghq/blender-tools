@@ -4,8 +4,7 @@ the compositor nodes that give the CG the same grain."""
 import bpy
 import numpy as np
 
-from blender_tools.footage import plate_frames, to_srgb
-from blender_tools.lens_maps import sequence_files
+from blender_tools.footage import footage_key, plate_frames, to_srgb
 
 from .grain import EXPONENT, SLOPE, TOE, fit, statistics
 from .scene import GRAIN_KEY, store, stored
@@ -38,7 +37,7 @@ def plate_grain(scene, clip):
     if clip.source != "SEQUENCE":
         store(scene, GRAIN_KEY, None)
         return None
-    footage = str(sequence_files(clip)[0].resolve())
+    footage = footage_key(clip)
     grain = stored(scene, GRAIN_KEY)
     if grain is None or grain.get("footage") != footage:
         grain = {"footage": footage, **measure(clip)}

@@ -88,9 +88,12 @@ proxies and the holdouts. It sees them from above the middle of the surface, and
 writes a 512 × 256 equirectangular panorama, scene-linear, to
 `clip-environment.exr` beside the `.blend`. Its alpha marks the directions some
 frame saw. Directions no frame saw, such as the ceiling and the room behind the
-camera, are filled smoothly from the seen ones, the nearer weighing more. The
-world shows it, tinted by the reference when there is one, so it lights and
-reflects in the CG. The clip must be an image sequence, such as a plate.
+camera, are filled smoothly from the seen ones on the same side of the horizon,
+the nearer weighing more. Above the horizon the unseen room is walls and
+ceiling; filled from the desk below, it would cast the desk's colour on the CG.
+A side with nothing seen is filled from the other. The world shows it, tinted by
+the reference when there is one, so it lights and reflects in the CG. The clip
+must be an image sequence, such as a plate.
 
 `clip-environment.png` beside it shows the world as it lights the scene, in
 sRGB. A magenta line outlines the directions frames saw, and a green cross marks

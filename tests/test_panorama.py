@@ -42,6 +42,15 @@ def test_fill_paints_unseen_directions_from_the_nearer_seen(rgb, seen, probe, ne
     assert np.abs(value - nearer).sum() < np.abs(value - farther).sum()
 
 
+def test_fill_paints_the_sky_from_the_seen_sky_only():
+    seen = (Z < 0) | _cap((1, 0, 1), 40)
+    filled = panorama.fill(LAYERS, seen)
+    for probe in [(-1, 0, 0.05), (0, -1, 0.05), (-1, 1, 0.5)]:
+        assert _value(filled, probe) == pytest.approx(RED), probe
+    for probe in [(-1, 0, -0.05), (0, 1, -0.5)]:
+        assert _value(filled, probe) == pytest.approx(BLUE), probe
+
+
 def test_fill_keeps_one_seen_colour_everywhere():
     rgb = np.broadcast_to(GREY, (HEIGHT, WIDTH, 3))
     filled = panorama.fill(rgb, _cap((1, 0, 0), 30))

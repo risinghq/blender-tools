@@ -70,14 +70,32 @@ def _double(values, shape):
 
 def fill(rgb, seen):
     """rgb, (height, width, 3), with each direction that seen does not mark
-    filled smoothly from the seen ones, the nearer weighing more: a
-    pull-push pyramid, which averages the seen pixels into ever coarser
-    levels and paints each hole from the finest level that reaches it,
-    smoothed. Seen pixels keep their values."""
+    filled smoothly from the seen ones on its side of the horizon, the
+    nearer weighing more. Seen pixels keep their values.
+
+    The sky behind the camera is walls and ceiling, lit like the walls
+    ahead, not the desk the camera looked down at: filled across the
+    horizon, it takes the desk's colour and casts it on the CG. A side with
+    nothing seen is filled from the other."""
     rgb = np.asarray(rgb, float)
-    weight = np.asarray(seen, float)
-    if not weight.any():
+    seen = np.asarray(seen, bool)
+    if not seen.any():
         raise ValueError("no direction is seen, so there is nothing to fill from")
+    whole = _pull_push(rgb, seen)
+    out = rgb.copy()
+    horizon = rgb.shape[0] // 2
+    for rows in (slice(0, horizon), slice(horizon, None)):
+        side = _pull_push(rgb[rows], seen[rows]) if seen[rows].any() else whole[rows]
+        out[rows] = np.where(seen[rows][..., None], rgb[rows], side)
+    return out
+
+
+def _pull_push(rgb, seen):
+    """Every pixel of rgb painted from the seen ones, the nearer weighing
+    more: a pull-push pyramid, which averages the seen
+    pixels into ever coarser levels and paints each hole from the finest
+    level that reaches it, smoothed."""
+    weight = seen.astype(float)
     levels = [(rgb * weight[..., None], weight)]
     while min(levels[-1][1].shape) > 1:
         total, count = levels[-1]
@@ -91,10 +109,7 @@ def fill(rgb, seen):
         )
         share = np.clip(count, 0, 1)[..., None]
         estimate = share * own + (1 - share) * coarse
-    out = rgb.copy()
-    holes = ~np.asarray(seen, bool)
-    out[holes] = estimate[holes]
-    return out
+    return estimate
 
 
 def irradiance(rgb, normal):

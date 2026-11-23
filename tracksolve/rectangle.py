@@ -3,19 +3,26 @@ corners clicked on one solved frame or more. Plain numpy, no bpy.
 
 The rectangle is a pose in the solve's space, its centre and rotation, and
 a scale, solve units per metre: seven numbers, fitted by least squares to
-the clicked corners' pixels on every frame they were clicked on. One view
-of a rectangle fixes its tilt and its size in metres from the camera, but
-not how far along the rays it lies in solve units: moving it away and
-scaling it up looks the same. A weak pull toward the start plane fixes
-that, ANCHOR_PX pixels for an offset of the camera's distance; from two or
-more views far enough apart the pixels outweigh it.
+the clicked corners' pixels on every frame they were clicked on, and to the
+surface's solved points, which lie on its plane. One view of a rectangle
+fixes its size against its distance, but not how far along the rays it
+lies in solve units: moving it away and scaling it up looks the same. The
+points fix that distance and the plane's tilt. A hand click is off by a
+few pixels, so one view's tilt can be off by degrees. Many points on many
+frames pin the tilt far better. A point's offset from the plane counts as
+the pixels it moves the point in the first camera's view, under a Cauchy
+loss of POINT_PX, so a point that stands well off the surface barely pulls.
 """
 
 import numpy as np
 
 from . import rays
 
-ANCHOR_PX = 10.0
+MIN_POINTS = 3
+# Past this many pixels a point's pull flattens: it is likely on something
+# standing on the surface, a mouse or a speaker. Picked on the operator's desk
+# clip, where 10 left every desk-level track within 0.6 cm of the plane.
+POINT_PX = 10.0
 ITERATIONS = 100
 STEP = 1e-6
 TOLERANCE = 1e-12
@@ -74,7 +81,7 @@ def _aligned(camera, lens, corners, pixels):
     return [tuple(p) for p in np.roll(pixels, -shift, axis=0)]
 
 
-def _residual(params, base, size, cameras, lens, clicks, anchor):
+def _residual(params, base, size, cameras, lens, clicks, points, weights):
     corners = _corners(params, base, size)
     out = []
     for frame, pixels in clicks.items():
@@ -82,8 +89,9 @@ def _residual(params, base, size, cameras, lens, clicks, anchor):
         gap = seen - np.asarray(pixels, float)
         gap[depth <= 0] = 1e6
         out.append(gap.ravel())
-    point, normal, distance = anchor
-    out.append([ANCHOR_PX * ((params[:3] - point) @ normal) / distance])
+    normal = (_rotation(params[3:6]) @ base)[:, 2]
+    off = weights * ((points - params[:3]) @ normal) / POINT_PX
+    out.append(POINT_PX * np.sign(off) * np.sqrt(np.log1p(off**2)))
     return np.concatenate(out)
 
 
@@ -149,15 +157,17 @@ def _frame_check(camera, lens, pixels, centre, normal, metres, size):
     }
 
 
-def fit_rectangle(cameras, lens, clicks, size, start):
+def fit_rectangle(cameras, lens, clicks, size, start, points):
     """The plane and the scale that make the corners clicked on each frame
-    the image of one rectangle of size (width, height) metres.
+    the image of one rectangle of size (width, height) metres, lying on the
+    plane of points.
 
     cameras maps a frame to its 4x4 camera matrix in the solve's space,
     clicks a frame to the rectangle's 4 corners in pixels, origin bottom
     left, in order around it from any corner. start is (point, normal) of
-    the plane to start from. The rectangle's first side, corners 1 to 2,
-    is taken as the width or the height, whichever fits better.
+    the plane to start from; points are the surface's solved points, an
+    (n, 3) array, MIN_POINTS or more. The rectangle's first side, corners 1
+    to 2, is taken as the width or the height, whichever fits better.
 
     Returns the rectangle's centre, its axes (along the width, along the
     height, the normal toward the first camera), its corners, metres per
@@ -171,17 +181,22 @@ def fit_rectangle(cameras, lens, clicks, size, start):
             raise ValueError(f"frame {frame} has no solved camera")
         if len(pixels) != 4:
             raise ValueError(f"click the rectangle's 4 corners on frame {frame}, not {len(pixels)}")
+    points = np.asarray(points, float).reshape(-1, 3)
+    if len(points) < MIN_POINTS:
+        raise ValueError(f"the surface needs {MIN_POINTS} solved points or more, not {len(points)}")
     point, normal = (np.asarray(v, float) for v in start)
     normal = normal / np.linalg.norm(normal)
     frame = min(clicks)
     first = np.asarray(cameras[frame], float)[:3, 3]
     distance = float(abs((first - point) @ normal))
-    anchor = (point, normal, distance)
+    weights = lens.focal_px / np.linalg.norm(points - first, axis=1)
     steps = np.r_[np.full(3, STEP * distance), np.full(4, STEP)]
 
     def fit(params, base, order, clicked):
         return _least_squares(
-            lambda p: _residual(p, base, order, cameras, lens, clicked, anchor), params, steps
+            lambda p: _residual(p, base, order, cameras, lens, clicked, points, weights),
+            params,
+            steps,
         )
 
     alone = {frame: clicks[frame]}
@@ -200,7 +215,7 @@ def fit_rectangle(cameras, lens, clicks, size, start):
     centre = params[:3]
     up = rotation[:, 2] if (first - centre) @ rotation[:, 2] > 0 else -rotation[:, 2]
     metres = float(np.exp(-params[6]))
-    pixels = r[:-1].reshape(-1, 2)
+    pixels = r[: -len(points)].reshape(-1, 2)
     return {
         "centre": centre,
         "axes": np.array([rotation[:, 0], rotation[:, 1], up]),

@@ -14,6 +14,10 @@ import numpy as np
 
 VIEW_INSET = 0.08
 MIN_SPACING = 1.2
+# A body lands this many of its sizes inside the outline. The spread picks the
+# farthest points, so without it bodies land on the edge, tumble and slide off:
+# on the operator's desk clip, 1 to 2 of 12 cubes did, sliding up to 1.8 sizes.
+EDGE_SIZES = 2.0
 RAISE_STEP = 0.1
 MAX_RAISES = 400
 
@@ -38,15 +42,26 @@ def inside(points_xy, polygon):
     return np.all(turns >= 0, axis=1) | np.all(turns <= 0, axis=1)
 
 
+def edge_distance(points_xy, polygon):
+    """Each point's distance to the nearest edge line of the convex polygon."""
+    polygon = np.asarray(polygon, float)
+    edges = np.roll(polygon, -1, axis=0) - polygon
+    offsets = np.asarray(points_xy, float)[:, None, :] - polygon[None, :, :]
+    turns = edges[None, :, 0] * offsets[..., 1] - edges[None, :, 1] * offsets[..., 0]
+    return np.abs(turns / np.linalg.norm(edges, axis=1)).min(axis=1)
+
+
 def candidates(outline, size):
-    """Points on Z = 0 on a grid of half the body size, inside the outline:
-    the convex polygon around the surface's tracks, where the footage shows
-    a surface. The plane reaches further, past the edge of a real table."""
+    """Points on Z = 0 on a grid of half the body size, EDGE_SIZES body sizes
+    inside the outline: the convex polygon around the surface's tracks,
+    where the footage shows a surface. The plane reaches further, past the
+    edge of a real table."""
     outline = np.asarray(outline, float)
     (x0, y0), (x1, y1) = outline.min(axis=0), outline.max(axis=0)
     gx, gy = np.meshgrid(np.arange(x0, x1, size / 2), np.arange(y0, y1, size / 2))
     grid = np.c_[gx.ravel(), gy.ravel()]
     grid = grid[inside(grid, outline)]
+    grid = grid[edge_distance(grid, outline) >= EDGE_SIZES * size]
     return np.c_[grid, np.zeros(len(grid))]
 
 

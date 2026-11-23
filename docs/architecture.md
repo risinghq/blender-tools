@@ -379,15 +379,19 @@ raises `ValueError` and leaves them as they were.
    sides, on one solved frame or more. The unknowns are the rectangle's centre
    and rotation in the solve's space and the log of solve units per metre.
    Levenberg-Marquardt fits them to the corners' pixels through the solved
-   cameras and the clip's lens. One view fixes the rectangle's tilt and its size
-   against its distance, but not its distance in solve units. A weak pull toward
-   the set surface's plane fixes that: 10 px for an offset as large as the first
-   camera's distance. The first frame's corners fit first, both ways round: the
-   first side as the width, then as the height. The other frames' corners are
-   then turned to start at the corner nearest that fit's first corner, and all
-   frames fit together. The surface keeps its points, and its residual is
-   measured against the new plane. The scale is stored with the clicks, so Set
-   Surface, Find Surface and Densify fit the rectangle again from their plane.
+   cameras and the clip's lens, and to the set surface's points, which must lie
+   on the rectangle's plane. One view fixes the rectangle's size against its
+   distance, but not its distance in solve units; the points fix that. They also
+   hold the tilt: hand clicks a few pixels off turn one view's plane by degrees,
+   and on the operator's desk that lifted the plane 2 to 3 cm off the desk. A
+   point's offset counts as the pixels it moves in the first camera's view,
+   under a Cauchy loss of 10 px, so a point on a mouse or a speaker barely
+   pulls. The first frame's corners fit first, both ways round: the first side
+   as the width, then as the height. The other frames' corners are then turned
+   to start at the corner nearest that fit's first corner, and all frames fit
+   together. The surface keeps its points, and its residual is measured against
+   the new plane. The scale is stored with the clicks, so Set Surface, Find
+   Surface and Densify fit the rectangle again from their plane.
 7. The floor check in [`surface.floor_check`](../tracksolve/surface.py) runs on
    every surface report. A plane fitted across the desk and the things on it
    still fits its own points, so the check looks at the scene around it: every
@@ -443,9 +447,10 @@ mesh with its rotation and scale applied, centred on its bounding box. It takes
 a convex hull shape when it fills 90% of its hull, and the mesh shape otherwise.
 [`placement`](../tracksolve/placement.py) is plain numpy. It gives each body a
 rotation within the tilt and spin ranges and a scale in the scale range, all
-from the seed. It picks landing points inside the surface that every camera
-sees, through the clip's `Lens`, from the first frame until the bodies can be
-down, so a body near the frame's edge lands where the footage shows it.
+from the seed. Landing points sit two body sizes inside the surface's outline,
+so a body that tumbles on landing stays on the surface. Every camera sees them,
+through the clip's `Lens`, from the first frame until the bodies can be down,
+so a body near the frame's edge lands where the footage shows it.
 `Lens.shown` counts a point as seen when it is in front of the camera and the
 distortion does not fold it back into the frame from past the lens's edge. Each
 body starts at the drop height, or higher until the first frame does not show

@@ -92,7 +92,11 @@ def echo(line):
 
 def stream(cmd, show=echo, stdin=None, env=None):
     """Run cmd, hand each line it prints to show, and return its exit code
-    and its last TAIL lines."""
+    and its last TAIL lines, after the last Python traceback when those
+    lines no longer hold it.
+
+    Blender writes stderr unbuffered and stdout in blocks, so a traceback
+    can come out before hundreds of bake progress lines printed earlier."""
     proc = subprocess.Popen(
         cmd,
         stdin=stdin,
@@ -102,10 +106,17 @@ def stream(cmd, show=echo, stdin=None, env=None):
         errors="replace",
         env=env,
     )
-    tail = []
+    tail, error, since = [], None, 0
     for line in proc.stdout:
         show(line)
         tail = (tail + [line])[-TAIL:]
+        if line.startswith("Traceback (most recent call last):"):
+            error, since = [], 0
+        if error is not None and since < TAIL:
+            error.append(line)
+        since += 1
+    if error and since > TAIL:
+        tail = error + ["...\n"] + tail
     return proc.wait(), tail
 
 

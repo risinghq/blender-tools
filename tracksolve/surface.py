@@ -305,7 +305,8 @@ def rectangle_surface(scene, clip, clicks, size, preset=None):
     before = stored(scene, SURFACE_KEY)["measured"]
     centroid, axes = surface_axes(before)
     cameras = reconstructed_cameras(clip)
-    fit = rectangle.fit_rectangle(cameras, clip_lens(clip), clicks, size, (centroid, axes[2]))
+    used = _points(scene, clip, before["used"]) if before["used"] else np.zeros((0, 3))
+    fit = rectangle.fit_rectangle(cameras, clip_lens(clip), clicks, size, (centroid, axes[2]), used)
     long = 0 if fit["size_m"][0] >= fit["size_m"][1] else 1
     first = cameras[min(cameras)]
     matrix = plane.surface_matrix(
@@ -316,7 +317,6 @@ def rectangle_surface(scene, clip, clicks, size, preset=None):
     )
     names = before["used"] + before["rejected"]
     points = _points(scene, clip, names) if names else np.zeros((0, 3))
-    used = _points(scene, clip, before["used"]) if before["used"] else np.zeros((0, 3))
     distance = plane.residuals(used, fit["centre"], fit["axes"][2]) if len(used) else np.zeros(1)
     flat = plane.transform(matrix, np.r_[points, fit["corners"]])[:, :2]
     tilt = np.degrees(np.arccos(np.clip(abs(axes[2] @ fit["axes"][2]), -1, 1)))

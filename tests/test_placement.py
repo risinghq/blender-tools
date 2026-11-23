@@ -3,8 +3,10 @@ import pytest
 
 from blender_tools.lens import Lens
 from tracksolve.placement import (
+    EDGE_SIZES,
     UNIT_CUBE,
     corners,
+    edge_distance,
     fall_frames,
     in_view,
     inside,
@@ -54,15 +56,16 @@ TRIANGLE = [(-3, 1), (3, 1), (0, 6)]
     ],
 )
 def test_landing_points_are_inside_the_outline_in_view_on_every_camera_and_apart(cameras):
-    points = landing_points(TRIANGLE, cameras, 12, 0.2, seed=3)
+    points = landing_points(TRIANGLE, cameras, 8, 0.2, seed=3)
 
-    assert len(points) == 12
+    assert len(points) == 8
     assert np.all(points[:, 2] == 0)
     assert inside(points[:, :2], TRIANGLE).all()
+    assert edge_distance(points[:, :2], TRIANGLE).min() >= EDGE_SIZES * 0.2
     for camera in cameras:
         assert in_view(camera, points).all()
     gaps = np.linalg.norm(points[:, None, :2] - points[None, :, :2], axis=2)
-    assert gaps[~np.eye(12, dtype=bool)].min() >= 1.2 * 0.2
+    assert gaps[~np.eye(8, dtype=bool)].min() >= 1.2 * 0.2
 
 
 def test_landing_points_repeat_for_a_seed():

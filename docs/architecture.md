@@ -449,13 +449,12 @@ a convex hull shape when it fills 90% of its hull, and the mesh shape otherwise.
 rotation within the tilt and spin ranges and a scale in the scale range, all
 from the seed. Landing points sit two body sizes inside the surface's outline,
 so a body that tumbles on landing stays on the surface. Every camera sees them,
-through the clip's `Lens`, from the first frame until the bodies can be down,
-so a body near the frame's edge lands where the footage shows it.
-`Lens.shown` counts a point as seen when it is in front of the camera and the
-distortion does not fold it back into the frame from past the lens's edge. Each
-body starts at the drop height, or higher until the first frame does not show
-it. The surface, the walls and the holdouts are the passive colliders of the
-bake.
+through the clip's `Lens`, from the first frame until the bodies can be down, so
+a body near the frame's edge lands where the footage shows it. `Lens.shown`
+counts a point as seen when it is in front of the camera and the distortion does
+not fold it back into the frame from past the lens's edge. Each body starts at
+the drop height, or higher until the first frame does not show it. The surface,
+the walls and the holdouts are the passive colliders of the bake.
 
 ## Smoke
 

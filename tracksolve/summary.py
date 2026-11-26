@@ -289,6 +289,8 @@ def light_lines(light):
             f"Card rendered {_rgb(reference['rendered'])}, off by "
             + ", ".join(f"{v:+.2f}%" for v in reference["difference_pct"]),
         ]
+        if any(reference["other"]):
+            lines.append(f"The scene's own lights give the card {_rgb(reference['other'])}")
     environment = light.get("environment")
     if environment:
         lines.append(

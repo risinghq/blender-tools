@@ -24,6 +24,9 @@ SUN_DEG = 2.0
 POINT_SHARE = 0.05
 COLOUR_SHARE = 0.03
 SOFT_SHARE = 0.1
+# W/m2: a card of albedo 0.8 under it renders about 0.08, a part of the
+# room's reference light.
+LAMP_STRENGTH = 0.3
 
 
 def in_frame(pixels):
@@ -347,6 +350,31 @@ def shading(ground, top, front):
     }
 
 
+def test_reference_calibration_counts_a_lamp_the_scene_already_has(ground, room_clip):
+    truth = json.loads((room_clip / "truth.json").read_text())
+    blend, _ = oriented(ground, "room-lamp")
+    out = steps(
+        blend,
+        box_holdout(truth, truth["room"]["box"]),
+        ["footage", str(room_clip / "f_0001.png")],
+        ["lamp", LAMP_STRENGTH],
+        ["save", "room-lamp-lit.blend"],
+    )
+    assert all("result" in o for o in out), out
+    report = done(
+        "light",
+        blend.with_name("room-lamp-lit.blend"),
+        "--environment",
+        "--reference",
+        *card_click(truth),
+        "--albedo",
+        truth["card"]["albedo"],
+    )
+    reference = report["reference"]
+    assert max(abs(v) for v in reference["difference_pct"]) <= 100 * COLOUR_SHARE, reference
+    assert min(reference["other"]) > 0, reference
+
+
 def test_soft_light_grounds_and_shapes_a_cube_like_the_real_box(ground, room_clip):
     """No frame sees the room's window, so the baked environment holds its
     light but not its direction: the darkening at the base is compared
@@ -376,6 +404,7 @@ def test_soft_light_grounds_and_shapes_a_cube_like_the_real_box(ground, room_cli
     )
     assert report["mode"] == "soft" and "no shadow pair" in report["mode_from"], report
     assert max(abs(v) for v in report["reference"]["difference_pct"]) <= 100 * COLOUR_SHARE
+    assert report["reference"]["other"] == pytest.approx([0, 0, 0], abs=1e-4)
 
     centre, size, _ = true_box(truth, index)
     turn = math.radians(truth["boxes"][index]["turn_deg"])

@@ -77,9 +77,13 @@ It then renders a CG card of `--albedo` (default 0.8) over the region in Cycles.
 In shadows mode it sets the key's colour and strength so that the key alone
 gives the card `1 - ambient` of the plate's value. The world's colour gives the
 rest, the `--ambient` share (default 0.3). `--ambient 0` puts all of it on the
-key. Soft mode sets the environment's level instead, as above. The command
-renders the card once more under the light it set and reports the difference
-from the plate.
+key. Soft mode sets the environment's level instead, as above. Lamps and
+emitters the scene already has, such as the default `Light`, stay. The command
+measures what they give the card and sets its own light for the rest. Such a
+lamp lights CG away from the card differently from the plate, so hide it from
+the render for the closest match. The command refuses when they alone make the
+card as bright as the plate. The command renders the card once more under all
+the light and reports the difference from the plate.
 
 ## Environment
 

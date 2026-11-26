@@ -749,6 +749,26 @@ def _card_render(scene, points, frame, path):
     return sample(pixels[..., :3], seen[None])[0].mean(axis=0)
 
 
+def _other_light(scene, points, frame, path):
+    """The card's rendered colour under the light the light step does not
+    make: the scene's own lamps and emitters. The step's key must be off;
+    the world is made black."""
+    _world(scene, (0.0, 0.0, 0.0))
+    return _card_render(scene, points, frame, path)
+
+
+def _left_for_the_step(target, other):
+    """The part of the plate's colour target the light step makes, with
+    other, what the scene's own light gives the card, taken off."""
+    left = target - other
+    if (left <= 0).any():
+        raise ValueError(
+            "the scene's own lights already make the reference region as bright as "
+            "the plate: hide them from the render or turn them down"
+        )
+    return left
+
+
 def _calibrate(scene, clip, record):
     """record with the key's colour and strength and the world's colour
     that make a card of the reference's albedo render to the plate's
@@ -773,8 +793,11 @@ def _calibrate(scene, clip, record):
         for obj in dropped:
             obj.hide_render = True
         key = _key(scene, unit)
-        _world(scene, (0.0, 0.0, 0.0))
-        lit = _card_render(scene, points, plate["render_frame"], path)
+        key.hide_render = True
+        other = _other_light(scene, points, plate["render_frame"], path)
+        left = _left_for_the_step(target, other)
+        key.hide_render = False
+        lit = _card_render(scene, points, plate["render_frame"], path) - other
         if (lit <= 1e-6).any():
             raise ValueError(
                 "the key light does not reach the reference region: it lies in a shadow"
@@ -783,13 +806,13 @@ def _calibrate(scene, clip, record):
         if share > 0:
             key.hide_render = True
             _world(scene, (1.0, 1.0, 1.0), image, turn)
-            ambient = _card_render(scene, points, plate["render_frame"], path)
+            ambient = _card_render(scene, points, plate["render_frame"], path) - other
             key.hide_render = False
             if (ambient <= 1e-9).any():
                 raise ValueError("the world does not reach the reference region")
-        scaled = (1 - share) * target / lit
+        scaled = (1 - share) * left / lit
         strength = float(scaled.max())
-        tint = share * target / ambient if share > 0 else np.zeros(3)
+        tint = share * left / ambient if share > 0 else np.zeros(3)
         _key(
             scene,
             {
@@ -823,6 +846,7 @@ def _calibrate(scene, clip, record):
         "points": len(points),
         "sampled": target.tolist(),
         "frame_spread": plate["frame_spread"].tolist(),
+        "other": other.tolist(),
         "key_only": (lit * scaled).tolist(),
         "rendered": rendered.tolist(),
     }
@@ -871,22 +895,24 @@ def _calibrate_soft(scene, clip, record, soft):
         for obj in dropped:
             obj.hide_render = True
         _no_key(scene)
+        other = _other_light(scene, points, plate["render_frame"], path)
+        left = _left_for_the_step(target, other)
         _world(scene, white, image, turn, black)
-        seen = _card_render(scene, points, plate["render_frame"], path)
+        seen = _card_render(scene, points, plate["render_frame"], path) - other
         _world(scene, black, image, turn, white)
-        unseen = _card_render(scene, points, plate["render_frame"], path)
+        unseen = _card_render(scene, points, plate["render_frame"], path) - other
         if (seen + unseen <= 1e-9).any():
             raise ValueError("the environment does not reach the reference region")
         lit = np.zeros(3)
         if share > 0:
             _key(scene, _soft_key(scene, record, [1.0, 1.0, 1.0], 1.0))
             _world(scene, black)
-            lit = _card_render(scene, points, plate["render_frame"], path)
+            lit = _card_render(scene, points, plate["render_frame"], path) - other
             if (lit <= 1e-6).any():
                 raise ValueError(
                     "the soft key does not reach the reference region: it lies in a shadow"
                 )
-        wanted = (1 - share) * target
+        wanted = (1 - share) * left
         uniform = wanted / (seen + unseen)
         reached = unseen > 1e-9
         fill = np.where(reached, (wanted - seen) / np.where(reached, unseen, 1.0), 0.0)
@@ -894,7 +920,7 @@ def _calibrate_soft(scene, clip, record, soft):
         level = np.where(lifted, 1.0, uniform)
         fill = np.where(lifted, fill, uniform)
         if share > 0:
-            scaled = share * target / lit
+            scaled = share * left / lit
             strength = float(scaled.max())
             soft.update({"colour": (scaled / strength).tolist(), "strength": strength})
         soft.update({"seen": level.tolist(), "fill": fill.tolist(), "from": "reference"})
@@ -916,7 +942,8 @@ def _calibrate_soft(scene, clip, record, soft):
         "points": len(points),
         "sampled": target.tolist(),
         "frame_spread": plate["frame_spread"].tolist(),
-        "key_only": (share * target if share > 0 else np.zeros(3)).tolist(),
+        "other": other.tolist(),
+        "key_only": (share * left if share > 0 else np.zeros(3)).tolist(),
         "seen_only": (seen * level).tolist(),
         "rendered": rendered.tolist(),
     }
@@ -1423,6 +1450,7 @@ def light_report(scene, clip):
             "points": result["points"],
             "sampled": _rounded(sampled),
             "frame_spread": _rounded(result["frame_spread"]),
+            "other": _rounded(result.get("other", [0.0, 0.0, 0.0])),
             "rendered": _rounded(rendered),
             "difference": _rounded(rendered - sampled),
             "difference_pct": _rounded(100 * (rendered - sampled) / sampled, 3),

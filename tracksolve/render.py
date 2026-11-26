@@ -1,13 +1,13 @@
 """The render that lays the dropped cubes and their shadows over the
 footage, its preview, and the full render with the passes a comp needs."""
 
-import shutil
 from pathlib import Path
 
 import bpy
 
 from blender_tools.sheet import changed, render_sheet, write_video
 
+from . import render_frames as frame_files
 from .grain_nodes import add_grain, plate_grain
 from .light import apply_light
 from .plate_shutter import apply_shutter
@@ -186,8 +186,8 @@ def check_render(scene, first, last):
 def render(scene, passes, comp, first, last, samples, percentage):
     """Render frames first to last: the passes as one multilayer EXR per
     frame in the folder passes, and the composite as PNG frames in comp.
-    Both folders are emptied first, so no frame of an earlier render stays
-    among them. The passes, the shutter and the compositor are set up again
+    Each folder's files for those frames are removed first; its other frames
+    stay. The passes, the shutter and the compositor are set up again
     first, so a .blend set up before they existed renders them too. The scene's
     settings are restored afterwards.
 
@@ -197,9 +197,8 @@ def render(scene, passes, comp, first, last, samples, percentage):
     _passes(scene)
     apply_shutter(scene, scene.active_clip)
     tree = _compositor(scene, scene.active_clip, plate_grain(scene, scene.active_clip))
-    for folder in (passes, comp):
-        shutil.rmtree(folder, ignore_errors=True)
-        folder.mkdir(parents=True)
+    for folder, (_, suffix) in zip((passes, comp), frame_files.KINDS, strict=True):
+        frame_files.clear(folder, suffix, first, last)
     _output(scene)
     changes = [
         (scene, "frame_start", first),
@@ -215,7 +214,10 @@ def render(scene, passes, comp, first, last, samples, percentage):
             bpy.ops.render.render(animation=True)
     finally:
         scene.frame_set(frame)
-    return sorted(passes.glob("*.exr")), sorted(comp.glob("*.png"))
+    return tuple(
+        frame_files.files(folder, suffix, first, last)
+        for folder, (_, suffix) in zip((passes, comp), frame_files.KINDS, strict=True)
+    )
 
 
 def preview(scene, video_path, sheet_path, samples=PREVIEW_SAMPLES, percentage=PREVIEW_PERCENTAGE):

@@ -18,6 +18,8 @@ from blender_tools import job as jobs
 from blender_tools import report as reports
 from blender_tools.runner import Remote, RemoteError, host_path
 
+from . import render_frames as frame_files
+
 MODULE = "tracksolve.headless"
 
 
@@ -81,12 +83,11 @@ def render(blend, args, files, blender):
     files["comp"], and write the render report, with each host's share, to
     files["report"]. Exits with the hosts' failures when the frames cannot
     all be rendered."""
-    for kind in ("passes", "comp"):
-        shutil.rmtree(files[kind], ignore_errors=True)
-        files[kind].mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="fleet-render-") as scratch:
         scratch = Path(scratch)
         plan = _plan(blend, args, scratch, blender)
+        for kind, suffix in frame_files.KINDS:
+            frame_files.clear(files[kind], suffix, *plan["frames"])
         external = plan.pop("external")
         sends = list(dict.fromkeys(entry["send"] for entry in external))
         sent = [scratch / blend.name, *sends]
@@ -108,7 +109,10 @@ def render(blend, args, files, blender):
         except RemoteError as e:
             raise SystemExit(f"render: {e}") from None
     folders = {
-        kind: {"folder": str(files[kind]), "count": len(list(files[kind].glob(pattern)))}
-        for kind, pattern in (("passes", "*.exr"), ("comp", "*.png"))
+        kind: {
+            "folder": str(files[kind]),
+            "count": len(frame_files.files(files[kind], suffix, *plan["frames"])),
+        }
+        for kind, suffix in frame_files.KINDS
     }
     reports.write(files["report"], {**folders, **plan, "hosts": stats})

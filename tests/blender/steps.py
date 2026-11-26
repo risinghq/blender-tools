@@ -13,7 +13,8 @@ the same shot, and "save" writes a copy beside the file.
 "gravity" sets the scene's gravity, "place" takes a dropped body out of
 the simulation and stands it on the surface at a point, "fall" moves one
 past the surface's edge and bakes the drop again, "matte" stands a
-grey diffuse cube on the surface, "pixels" projects points through the
+grey diffuse cube on the surface, "lamp" adds a sun of the scene's own,
+not the light step's, "pixels" projects points through the
 scene camera, "render" writes
 frames of the composite, with objects hidden from it, and "lowest" gives
 each dropped body's points nearest a plane. "legacy" drops a body the
@@ -139,6 +140,16 @@ def footage(scene, clip, path):
     same camera path rendered another way."""
     clip.filepath = str(path)
     return clip.filepath
+
+
+def lamp(scene, clip, strength):
+    """Add an untagged sun shining straight down at strength, as a lamp
+    left in a user's scene is."""
+    data = bpy.data.lights.new("Lamp", "SUN")
+    data.energy = strength
+    obj = bpy.data.objects.new("Lamp", data)
+    scene.collection.objects.link(obj)
+    return obj.name
 
 
 def save(scene, clip, name):
@@ -366,6 +377,7 @@ STEPS = {
     "rect": rect,
     "footage": footage,
     "save": save,
+    "lamp": lamp,
     "state": state,
     "cameras": cameras,
 }

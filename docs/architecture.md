@@ -509,10 +509,12 @@ removes it with the rest of the setup.
    in by 15%, on frames that show all of it clear of the holdouts. A diffuse
    card of the albedo lies on the region. Cycles renders it with the dropped
    objects hidden, through a render border around it, to a temporary EXR: once
-   under the key, made white, and a black world, and once under the world alone
-   when the ambient share is above 0. A render is linear in each light's colour
-   and strength, so the key's and the world's follow from the two renders and
-   the plate's colour. A third render, under both, reports what is left.
+   with no key and a black world, which leaves the scene's own lamps and
+   emitters, once under the key, made white, and a black world, and once under
+   the world alone when the ambient share is above 0. A render is linear in each
+   light's colour and strength, so the key's and the world's follow from the
+   plate's colour less the scene's own light, and the other renders less it. A
+   last render, under all of them, reports what is left.
 4. The environment casts a ray from above the middle of the surface through each
    pixel of the panorama onto the surface, the proxies and the holdouts, or onto
    a far dome. It projects each hit into frames spread over the clip, through
@@ -528,11 +530,12 @@ removes it with the rest of the setup.
    has no alpha output, so an Image Texture reads the alpha at the same
    equirectangular coordinates. The surface and the proxies are shadow catchers,
    so they catch the occlusion of CG under that world: the contact shadow. A
-   reference renders the card under the seen part alone, the unseen part alone
-   and the soft key alone. A render is linear in each, so the tints and the
-   key's strength follow from the plate's colour. The seen tint stays 1, the
-   plate's own level, while the unseen tint that makes up the rest is 1 or more;
-   else both take one tint.
+   reference renders the card under the scene's own light alone, then under the
+   seen part, the unseen part and the soft key, each alone with the scene's own
+   light. A render is linear in each, so the tints and the key's strength follow
+   from the plate's colour, all less the scene's own light. The seen tint stays
+   1, the plate's own level, while the unseen tint that makes up the rest is 1
+   or more; else both take one tint.
 6. A step writes its panorama to a staged file beside the `.blend`. `light_step`
    moves it to `clip-environment.exr` when the step finishes and deletes it when
    the step refuses, so a refused step leaves the old file. It then writes

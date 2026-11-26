@@ -239,6 +239,15 @@ def test_dropped_cubes_rest_on_the_surface_and_a_second_drop_replaces_the_first(
     assert layers == {"Composite", "CG", "Shadow Catcher", "AO", "Depth", "Vector"}, layers
     assert len(list(blend.with_name("drop-comp").glob("*.png"))) == 2
 
+    again = done(
+        "render", blend, "--frames", 2, 2, "--samples", 2, "--percentage", 25, "--out", blend.parent
+    )
+    assert again["passes"]["count"] == again["comp"]["count"] == 1
+    assert sorted(p.name for p in blend.with_name("drop-comp").glob("*.png")) == [
+        "0001.png",
+        "0002.png",
+    ]
+
 
 def _exr_channels(path):
     """The channel names an OpenEXR file's headers list, over every part of

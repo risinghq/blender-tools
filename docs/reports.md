@@ -237,7 +237,7 @@ smoke leaves the domain's top on frames that show it. `kind` (`smoke`, `fire` or
 `bin/render` writes `clip-render.json` in its output folder. `frames` is the
 first and last frame rendered, `samples` the Cycles samples and `resolution` the
 frame size in pixels. `passes` and `comp` give each frame folder's `folder` and
-the `count` of frames in it.
+the `count` of this render's frames in it.
 
 A render with `--hosts` adds `hosts`: for each host the `batches` it rendered as
 `[first, last]` pairs, its `seconds` of work, and `failed`, the error that

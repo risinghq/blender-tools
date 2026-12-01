@@ -19,10 +19,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from blender_tools.core import options  # noqa: E402
+from blender_tools.core.editor import ClipEditor, save_blend  # noqa: E402
 from blender_tools.core.lens_maps import clip_lens  # noqa: E402
-from blender_tools.tracksolve import options  # noqa: E402
-from blender_tools.tracksolve.editor import ClipEditor, save_blend  # noqa: E402
-from blender_tools.tracksolve.scene import configure_tracking, load_clip, match_scene, solved_camera  # noqa: E402
+from blender_tools.core.scene import configure_tracking, load_clip, match_scene, solved_camera  # noqa: E402
 
 POINTS = 4000
 SEED = 3

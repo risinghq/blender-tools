@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from blender_tools.core.lens import Lens
-from blender_tools.tracksolve.placement import (
+from blender_tools.simulate.placement import (
     EDGE_SIZES,
     UNIT_CUBE,
     corners,

@@ -6,24 +6,20 @@ import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
+from .autotrack import track_clip
+from .autotrack.pipeline import REPORT_KEY
 from .core import plate as plates
-from .tracksolve import track_clip
-from .tracksolve.densify import densify, densify_refusal, densify_wall
-from .tracksolve.drop import drop_objects, drop_refusal
-from .tracksolve.insert import compositor, insert_refusal, load_insert
-from .tracksolve.layout import (
-    add_holdout,
-    clear_proxies,
-    holdout_names,
-    holdout_refusal,
-    holdout_report,
-    proxy_refusal,
-    proxy_report,
-    remove_holdout,
-    set_proxies,
+from .core.plane import MAX_PLANES
+from .core.scene import (
+    DROP_KEY,
+    FOUND_KEY,
+    LIGHT_KEY,
+    PROXY_KEY,
+    SCALE_KEY,
+    SURFACE_KEY,
+    stored,
 )
-from .tracksolve.lengths import PRESETS, RECTANGLES
-from .tracksolve.light import (
+from .lightmatch.light import (
     ALBEDO,
     AMBIENT_SHARE,
     BAKE_FIRST,
@@ -40,32 +36,34 @@ from .tracksolve.light import (
     set_penumbra,
     set_reference,
 )
-from .tracksolve.pipeline import REPORT_KEY
-from .tracksolve.planar import DEFAULT_NAME, inserts, planar_refusal, planar_track
-from .tracksolve.planar import stored as planar_stored
-from .tracksolve.plane import MAX_PLANES
-from .tracksolve.scene import (
-    DROP_KEY,
-    FOUND_KEY,
-    LIGHT_KEY,
-    PROXY_KEY,
-    SCALE_KEY,
-    SURFACE_KEY,
-    stored,
+from .lightmatch.summary import light_lines
+from .planar.insert import compositor, insert_refusal, load_insert
+from .planar.planar import DEFAULT_NAME, inserts, planar_refusal, planar_track
+from .planar.planar import stored as planar_stored
+from .planar.summary import planar_lines
+from .setbuild.densify import densify, densify_refusal, densify_wall
+from .setbuild.layout import (
+    add_holdout,
+    clear_proxies,
+    holdout_names,
+    holdout_refusal,
+    holdout_report,
+    proxy_refusal,
+    proxy_report,
+    remove_holdout,
+    set_proxies,
 )
-from .tracksolve.summary import (
+from .setbuild.lengths import PRESETS, RECTANGLES
+from .setbuild.summary import (
     densify_lines,
-    drop_lines,
     found_lines,
     holdout_lines,
-    light_lines,
-    planar_lines,
     plane_line,
     proxy_lines,
     scale_lines,
     surface_lines,
 )
-from .tracksolve.surface import (
+from .setbuild.surface import (
     clicked_refusal,
     clicked_scale,
     find_refusal,
@@ -81,6 +79,8 @@ from .tracksolve.surface import (
     surface_refusal,
     units,
 )
+from .simulate.drop import drop_objects, drop_refusal
+from .simulate.summary import drop_lines
 
 CUSTOM = "custom"
 RECTANGLE = "rectangle"

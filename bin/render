@@ -4,6 +4,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from blender_tools.tracksolve.shell import main  # noqa: E402
+from blender_tools.cli.shell import main  # noqa: E402
 
 main("render")

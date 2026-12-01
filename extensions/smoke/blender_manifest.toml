@@ -12,10 +12,4 @@ blender_version_min = "5.3.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [build]
-paths_exclude_pattern = [
-  "__pycache__/",
-  "/tracksolve/command.py",
-  "/tracksolve/headless.py",
-  "/tracksolve/planar_command.py",
-  "/tracksolve/shell.py",
-]
+paths_exclude_pattern = ["__pycache__/"]

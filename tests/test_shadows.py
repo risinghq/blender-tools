@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from blender_tools.tracksolve.shadows import fit, penumbra_size, shadow_of
+from blender_tools.lightmatch.shadows import fit, penumbra_size, shadow_of
 
 SUN = {"kind": "sun", "direction": np.array([0.6, -0.2, 0.8]) / np.linalg.norm([0.6, -0.2, 0.8])}
 LAMP = {"kind": "point", "position": np.array([0.5, 1.0, 2.0])}

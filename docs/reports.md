@@ -40,7 +40,7 @@ lowered it, and `flags` names the same cases for scripts:
 - `no_solve`: the solver found no camera path.
 
 `failed` means fewer than half the frames solved or a large error. The limits
-are in [`tracksolve/verdict.py`](../blender_tools/tracksolve/verdict.py).
+are in [`autotrack/verdict.py`](../blender_tools/autotrack/verdict.py).
 
 The numbers behind the verdict:
 

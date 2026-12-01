@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from blender_tools.tracksolve.grain import _gaussian, fit, statistics
+from blender_tools.platecomp.grain import _gaussian, fit, statistics
 
 HEIGHT, WIDTH = 360, 640
 STD = 0.005

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from blender_tools.tracksolve.footprint import (
+from blender_tools.setbuild.footprint import (
     box_footprint,
     circle_footprint,
     depth_below,

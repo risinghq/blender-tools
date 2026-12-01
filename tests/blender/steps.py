@@ -35,17 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from blender_tools.core.footage import SRGB, Frames  # noqa: E402
 from blender_tools.core.lens_maps import clip_lens  # noqa: E402
-from blender_tools.tracksolve.densify import densify  # noqa: E402
-from blender_tools.tracksolve.drop import (  # noqa: E402
-    _bake,
-    _free_bake,
-    _rigid_world,
-    drop_cubes,
-    drop_objects,
-)
-from blender_tools.tracksolve.layout import add_holdout, remove_holdout, set_proxies  # noqa: E402
-from blender_tools.tracksolve.render import setup_render  # noqa: E402
-from blender_tools.tracksolve.scene import (  # noqa: E402
+from blender_tools.core.scene import (  # noqa: E402
     DROP_KEY,
     DROPPED,
     DROPPED_BEFORE,
@@ -58,7 +48,10 @@ from blender_tools.tracksolve.scene import (  # noqa: E402
     tag,
     tagged,
 )
-from blender_tools.tracksolve.surface import (  # noqa: E402
+from blender_tools.platecomp.render import setup_render  # noqa: E402
+from blender_tools.setbuild.densify import densify  # noqa: E402
+from blender_tools.setbuild.layout import add_holdout, remove_holdout, set_proxies  # noqa: E402
+from blender_tools.setbuild.surface import (  # noqa: E402
     clear_setup,
     clicked_scale,
     find_surface,
@@ -67,6 +60,13 @@ from blender_tools.tracksolve.surface import (  # noqa: E402
     rectangle_surface,
     set_scale,
     set_surface,
+)
+from blender_tools.simulate.drop import (  # noqa: E402
+    _bake,
+    _free_bake,
+    _rigid_world,
+    drop_cubes,
+    drop_objects,
 )
 
 

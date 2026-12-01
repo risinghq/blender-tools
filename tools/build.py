@@ -25,7 +25,18 @@ sys.path.insert(0, str(ROOT))
 from blender_tools.core.runner import binary  # noqa: E402
 
 CODE = ROOT / "blender_tools"
-ADDONS = {"track_solve": ["core", "tracksolve"], "smoke": ["core", "tracksolve"]}
+ADDONS = {
+    "track_solve": [
+        "core",
+        "autotrack",
+        "setbuild",
+        "lightmatch",
+        "simulate",
+        "planar",
+        "platecomp",
+    ],
+    "smoke": ["core", "simulate", "platecomp", "lightmatch"],
+}
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 

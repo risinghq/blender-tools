@@ -1,6 +1,7 @@
 import pytest
 
-from blender_tools.tracksolve.verdict import assess, focal_range, frame_ranges
+from blender_tools.autotrack.verdict import assess, focal_range
+from blender_tools.core.lines import frame_ranges
 
 _RANGE = {
     "within": 0.1,

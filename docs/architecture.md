@@ -3,20 +3,27 @@
 blender-tools holds several Blender addons. Each addon has shell commands that
 drive Blender in the background, and a Blender extension with a panel. Both call
 the same Python. All code lives under one package, `blender_tools`: the shared
-code in `blender_tools.core` and each addon's own work in a package beside it.
+code in `blender_tools.core`, one package per tool beside it, and the shell
+commands in `blender_tools.cli`.
 
 ## Layout
 
-| Path                                                        | What it holds                                                                                                                  |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| [`blender_tools/core/`](../blender_tools/core/)             | The shared code. Every extension gets its own copy.                                                                            |
-| [`blender_tools/tracksolve/`](../blender_tools/tracksolve/) | Auto Track: tracking, solving, the verdict, the surface, densify, scale, proxies, holdout, light, drop, smoke, planar, export. |
-| [`extensions/track_solve/`](../extensions/track_solve/)     | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version.             |
-| [`extensions/smoke/`](../extensions/smoke/)                 | Smoke over Footage: the Smoke tab of the Movie Clip Editor. It bundles `tracksolve` and works on Auto Track's solve.           |
-| [`bin/`](../bin/)                                           | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                                |
-| [`tools/build.py`](../tools/build.py)                       | Builds every extension and the extension repository into `dist/`.                                                              |
-| [`tools/install-blender.sh`](../tools/install-blender.sh)   | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                                  |
-| [`tests/`](../tests/)                                       | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                             |
+| Path                                                        | What it holds                                                                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| [`blender_tools/core/`](../blender_tools/core/)             | The shared code. Every extension gets its own copy.                                                                |
+| [`blender_tools/autotrack/`](../blender_tools/autotrack/)   | The camera solve, its verdict, rolling shutter and the export.                                                     |
+| [`blender_tools/setbuild/`](../blender_tools/setbuild/)     | The surface, densify, the scale, and the floor, proxies and holdouts.                                              |
+| [`blender_tools/lightmatch/`](../blender_tools/lightmatch/) | The key light and environment matched to the footage.                                                              |
+| [`blender_tools/simulate/`](../blender_tools/simulate/)     | Rigid body drops and Mantaflow smoke or fire on the set.                                                           |
+| [`blender_tools/planar/`](../blender_tools/planar/)         | The planar track of 4 corners and the image pinned to it.                                                          |
+| [`blender_tools/platecomp/`](../blender_tools/platecomp/)   | The render over the plate, with the plate's grain and shutter.                                                     |
+| [`blender_tools/cli/`](../blender_tools/cli/)               | The shell commands and the headless Blender side they run. No extension ships it.                                  |
+| [`extensions/track_solve/`](../extensions/track_solve/)     | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version. |
+| [`extensions/smoke/`](../extensions/smoke/)                 | Smoke over Footage: the Smoke tab of the Movie Clip Editor. It works on Auto Track's solve.                        |
+| [`bin/`](../bin/)                                           | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                    |
+| [`tools/build.py`](../tools/build.py)                       | Builds every extension and the extension repository into `dist/`.                                                  |
+| [`tools/install-blender.sh`](../tools/install-blender.sh)   | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                      |
+| [`tests/`](../tests/)                                       | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                 |
 
 `blender_tools.core` modules:
 
@@ -28,6 +35,7 @@ code in `blender_tools.core` and each addon's own work in a package beside it.
 | [`session`](../blender_tools/core/session.py)     | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                                                                           |
 | [`job`](../blender_tools/core/job.py)             | no  | One step a shell command hands to Blender, its report, and the refusal rule.                                                                                                     |
 | [`report`](../blender_tools/core/report.py)       | no  | Writes a report JSON.                                                                                                                                                            |
+| [`lines`](../blender_tools/core/lines.py)         | no  | The unit, number and frame-range pieces of each tool's summary lines.                                                                                                            |
 | [`sheet`](../blender_tools/core/sheet.py)         | yes | Contact sheets of rendered or drawn frames, the clip through a compositor group as images, and H.264 previews.                                                                   |
 | [`grid`](../blender_tools/core/grid.py)           | yes | A numbered grid image, packed into the file: the default insert. Its numbers show which way is up.                                                                               |
 | [`window`](../blender_tools/core/window.py)       | yes | Finds and fills areas of a window, scrolls a region and takes a screenshot.                                                                                                      |
@@ -39,6 +47,13 @@ code in `blender_tools.core` and each addon's own work in a package beside it.
 | [`footage`](../blender_tools/core/footage.py)     | yes | Reads a plate's frames as scene-linear arrays from their colour space, turns scene-linear to sRGB, and writes float panoramas as EXR with an alpha.                              |
 | [`panorama`](../blender_tools/core/panorama.py)   | no  | Equirectangular panoramas as Blender's Environment Texture reads them: each pixel's direction and solid angle, the fill of unseen directions, irradiance, and the brightest cap. |
 | [`install`](../blender_tools/core/install.py)     | no  | `bin/install`: adds the built repository to a Blender and installs or updates its extensions.                                                                                    |
+| [`scene`](../blender_tools/core/scene.py)         | yes | The scene, tracking settings, the solved camera, and the keys the steps store.                                                                                                   |
+| [`editor`](../blender_tools/core/editor.py)       | yes | The Movie Clip Editor context and every `bpy.ops` call the tracker makes.                                                                                                        |
+| [`tracks`](../blender_tools/core/tracks.py)       | no  | Feature detection, tracking, and the set of tracks the solver may use.                                                                                                           |
+| [`options`](../blender_tools/core/options.py)     | no  | Tracking options for the camera and the planar track. Pixel sizes are for 1080 lines and scale to the clip.                                                                      |
+| [`plane`](../blender_tools/core/plane.py)         | no  | Planes through solved points and the frame a surface puts the scene in.                                                                                                          |
+| [`rays`](../blender_tools/core/rays.py)           | no  | Rays through a solved camera, where they meet a plane, and the point the cameras' rays agree on.                                                                                 |
+| [`geometry`](../blender_tools/core/geometry.py)   | no  | Homography residuals and implausible solved points.                                                                                                                              |
 
 ## Running Blender
 
@@ -78,7 +93,7 @@ rule without Blender.
 ## Shared code in the extensions
 
 The build copies `blender_tools/core` and the addon's packages, such as
-`tracksolve`, into the extension's folder as sub-packages. Code under
+`autotrack`, into the extension's folder as sub-packages. Code under
 `blender_tools` imports its siblings relatively (`from ..core import job`), so
 the same imports work in the repository and inside an installed extension, where
 the package is `bl_ext.<repository>.<id>`.
@@ -136,11 +151,10 @@ user's preferences or extensions.
    imports its packages relatively: `from .core import ...`,
    `from .newaddon import ...`.
 3. List it in `ADDONS` in `tools/build.py`: `"<id>": ["core", "newaddon"]`.
-4. For shell commands, add `newaddon/command.py`, which builds a job and calls
-   `job.run` with the module `blender_tools.newaddon.headless`. Add
-   `newaddon/headless.py`, which ends with `job.main(COMMANDS)`. Add a stub in
-   `bin/` like `bin/track`. List these modules in the manifest's
-   `paths_exclude_pattern`: they are not needed in Blender.
+4. For shell commands, add a module in `blender_tools/cli/` that builds a job
+   and calls `job.run` with the module `blender_tools.cli.headless`, and add the
+   command's function to `COMMANDS` in `cli/headless.py`. Add a stub in `bin/`
+   like `bin/track`. No extension ships `cli`.
 5. Add tests under `tests/`. A test that needs Blender gets it from
    `conftest.blender_binary()`, which skips without one. The rendered clips come
    from the `clips` fixture, the shaking clips from `shutter_clips`, the screen
@@ -194,7 +208,7 @@ two starts reach with the same excluded tracks. When no two agree, it is the
 best of all, and the report flags `unrepeatable`. The starts stop when the kept
 round is clean: every frame solved, no point at or behind the camera, under
 `CLEAN_ERROR` (0.3 px) in
-[`tracksolve/solving.py`](../blender_tools/tracksolve/solving.py). Runs on real
+[`autotrack/solving.py`](../blender_tools/autotrack/solving.py). Runs on real
 phone footage end near 0.45 px, so a limit near there would stop on chance.
 Rendered clips reach about 0.2 px from the first seed.
 
@@ -202,7 +216,7 @@ Rendered clips reach about 0.2 px from the first seed.
 
 Two checks read the kept solve before the verdict.
 
-[`tracksolve/shutter.py`](../blender_tools/tracksolve/shutter.py) estimates
+[`autotrack/shutter.py`](../blender_tools/autotrack/shutter.py) estimates
 rolling shutter without solving again. A sensor that reads its rows over s
 frames puts a point that moves v pixels a frame s · r · v pixels from its global
 shutter place, where r is the row from -0.5 at the top to 0.5 at the bottom. The
@@ -220,7 +234,7 @@ point difference of the solved cameras' projections. The readout is the one
 global s, clamped to 0 to 1 frame, and the drop is measured on the mean marker
 distance, the solve's average error.
 
-[`solving.focal_curve`](../blender_tools/tracksolve/solving.py) solves the clip
+[`solving.focal_curve`](../blender_tools/autotrack/solving.py) solves the clip
 again with the focal fixed at `focal_samples` values, with the kept tracks and
 keyframes. Each solve starts the distortion at zero and refines it when
 `refine_k1` is on. A copy of the clip made before the first of these solves then
@@ -228,7 +242,7 @@ replaces the clip, as the best round does. `verdict.focal_range` reads the
 curve.
 
 Both results are the solve's, so they go through `assess` with the rest of the
-numbers in [`tracksolve/verdict.py`](../blender_tools/tracksolve/verdict.py).
+numbers in [`autotrack/verdict.py`](../blender_tools/autotrack/verdict.py).
 
 ## Lens maps
 
@@ -251,7 +265,7 @@ stored values are the map's, and undistorts each frame with the same `sample`.
 ## Export
 
 `bin/export` writes the lens maps, then
-[`tracksolve/export.py`](../blender_tools/tracksolve/export.py) writes the
+[`autotrack/export.py`](../blender_tools/autotrack/export.py) writes the
 hand-off. No exporter reads Blender's Camera Solver constraint, so a temporary
 camera takes a key of the solved camera's place on every frame, its Euler angles
 kept continuous between keys. Its data is the canvas camera: the solved focal,
@@ -263,21 +277,21 @@ told not to, which bends a handheld path by pixels between the keys it keeps.
 
 ## Planar tracking
 
-`bin/planar` ([`planar_command`](../blender_tools/tracksolve/planar_command.py))
-and the panel's Planar Track button both call `planar.planar_track` and then
+`bin/planar` ([`planar_command`](../blender_tools/cli/planar_command.py)) and
+the panel's Planar Track button both call `planar.planar_track` and then
 `insert.compositor`. One path through it:
 
-1. [`planar`](../blender_tools/tracksolve/planar.py) makes a tracking object of
-   its own, so the camera solve never sees the plane's features. It detects
-   features inside the quad, inset by half a pattern, and Blender tracks them
-   forward and back from the given frame.
+1. [`planar`](../blender_tools/planar/planar.py) makes a tracking object of its
+   own, so the camera solve never sees the plane's features. It detects features
+   inside the quad, inset by half a pattern, and Blender tracks them forward and
+   back from the given frame.
 2. The marker positions, with the lens distortion taken out by
    [`Lens`](../blender_tools/core/lens.py), go to
-   [`quad.track_plane`](../blender_tools/tracksolve/quad.py). It is plain numpy.
-   It places each feature on the plane and fits one homography per frame from
-   the plane to the frame, with RANSAC and a least squares refit. Features that
-   miss on more than 40% of their frames are rejected. No frame's fit is chained
-   to the frame before it. A frame with fewer than 4 features that agree gets no
+   [`quad.track_plane`](../blender_tools/planar/quad.py). It is plain numpy. It
+   places each feature on the plane and fits one homography per frame from the
+   plane to the frame, with RANSAC and a least squares refit. Features that miss
+   on more than 40% of their frames are rejected. No frame's fit is chained to
+   the frame before it. A frame with fewer than 4 features that agree gets no
    homography and fails. A homography fits any 4 features, and features crowded
    into one corner of the quad fit one that is far off at the other corners. So
    each frame's fit also gets a corner noise in pixels. It is the corner's
@@ -298,11 +312,11 @@ and the panel's Planar Track button both call `planar.planar_track` and then
 5. With a solved camera, the features are triangulated and a plane is fitted to
    them with `plane.fit_surface`. Each corner is where its rays meet that plane,
    the median over the tracked frames.
-   [`quad3d.refine`](../blender_tools/tracksolve/quad3d.py) then tilts and moves
-   the plane and moves the corners on it, by least squares, until they land
-   through the solved cameras on the path's corners. The cameras stay as the
-   solve put them. A frame farther than the median and 3 robust deviations of
-   the others is left out of the fit and disagrees, when that is more than
+   [`quad3d.refine`](../blender_tools/planar/quad3d.py) then tilts and moves the
+   plane and moves the corners on it, by least squares, until they land through
+   the solved cameras on the path's corners. The cameras stay as the solve put
+   them. A frame farther than the median and 3 robust deviations of the others
+   is left out of the fit and disagrees, when that is more than
    `max_corner_noise`: the 2D track's own corners may be off by that much. A
    frame farther than `agree_limit` disagrees too, but stays in the fit.
    Refitted to fewer frames, the plane can turn away from the rest, and each
@@ -321,7 +335,7 @@ and the panel's Planar Track button both call `planar.planar_track` and then
    the insert on an emission material goes on the plane, parented like the
    camera.
 
-[`insert`](../blender_tools/tracksolve/insert.py) loads the image and builds the
+[`insert`](../blender_tools/planar/insert.py) loads the image and builds the
 `Planar inserts` compositor group: the clip at render size, then a Plane Track
 Deform, a Scale to the render size and an Alpha Over for each stored planar
 track. Plane Track Deform draws at the clip's full size, so without the Scale a
@@ -344,7 +358,7 @@ raises `ValueError` and leaves them as they were.
    `tracksolve_points`, in the solve's space. Densify's tracks have no bundle: a
    bundle is read-only, and only a camera solve sets it, which would move the
    cameras.
-2. Find Surface ([`plane.ranked_planes`](../blender_tools/tracksolve/plane.py))
+2. Find Surface ([`plane.ranked_planes`](../blender_tools/core/plane.py))
    samples planes through random triples of points with a fixed seed, so a run
    is repeatable. Its inlier distance is 1% of the median distance from the
    cameras' mean position to the points. Each plane keeps the largest patch of
@@ -356,10 +370,10 @@ raises `ValueError` and leaves them as they were.
 3. Set Surface fits the plane to the chosen tracks and writes
    `tracksolve_surface`: the rigid matrix from the solve's space to the
    surface's, with Z = 0 on the plane, and the outline of its points.
-4. Densify ([`densify.py`](../blender_tools/tracksolve/densify.py)) projects the
+4. Densify ([`densify.py`](../blender_tools/setbuild/densify.py)) projects the
    outline into every 4th solved frame and detects features inside it. It tracks
    them, then triangulates each through the fixed solved cameras with
-   [`rays`](../blender_tools/tracksolve/rays.py), which projects and undistorts
+   [`rays`](../blender_tools/core/rays.py), which projects and undistorts
    through the clip's [`Lens`](../blender_tools/core/lens.py). A point is kept
    when its reprojection error is at most 1 px or 3 times the solve's average
    error, whichever is larger, and it lies within the fit's RMS of the plane.
@@ -381,7 +395,7 @@ raises `ValueError` and leaves them as they were.
    tracks give it from their bundles. Two clicked points give it from the rays
    through them cast onto the surface plane, so a clicked scale is measured
    again whenever the surface changes.
-6. A rectangle fit ([`rectangle.py`](../blender_tools/tracksolve/rectangle.py))
+6. A rectangle fit ([`rectangle.py`](../blender_tools/setbuild/rectangle.py))
    fits the plane and the scale together to the 4 clicked corners of a rectangle
    of known sides, on one solved frame or more. The unknowns are the rectangle's
    centre and rotation in the solve's space and the log of solve units per
@@ -400,23 +414,23 @@ raises `ValueError` and leaves them as they were.
    measured against the new plane. The scale is stored with the clicks, so Set
    Surface, Find Surface and Densify fit the rectangle again from their plane.
 7. The floor check in
-   [`surface.floor_check`](../blender_tools/tracksolve/surface.py) runs on every
+   [`surface.floor_check`](../blender_tools/setbuild/surface.py) runs on every
    surface report. A plane fitted across the desk and the things on it still
    fits its own points, so the check looks at the scene around it: every camera
    above the plane, a camera held near level against it, and few solved points
    over its outline well below it.
 8. The scene camera's parent, Scene Origin, gets the surface matrix times the
    scale. The camera keeps following the solve under it. Then
-   [`layout.rebuild`](../blender_tools/tracksolve/layout.py) builds the floor,
-   the walls and the holdouts again from what their steps stored.
+   [`layout.rebuild`](../blender_tools/setbuild/layout.py) builds the floor, the
+   walls and the holdouts again from what their steps stored.
 
-[`lengths`](../blender_tools/tracksolve/lengths.py) holds the presets and sheet
+[`lengths`](../blender_tools/setbuild/lengths.py) holds the presets and sheet
 sizes. It is plain Python, so `bin/scale` lists the presets without numpy.
 
 ## Proxies, holdouts and drop
 
-[`layout`](../blender_tools/tracksolve/layout.py) builds the meshes that stand
-in for the real room. Each is a Cycles shadow catcher: it catches the shadows of
+[`layout`](../blender_tools/setbuild/layout.py) builds the meshes that stand in
+for the real room. Each is a Cycles shadow catcher: it catches the shadows of
 what is dropped and hides from the camera what is behind it, so the footage
 shows there. A drop makes each one a passive rigid body. The panel's Layout
 section, `bin/proxy` and `bin/holdout` all call it.
@@ -427,7 +441,7 @@ section, `bin/proxy` and `bin/holdout` all call it.
    each wall, its ranked plane's number or the tracks the user named, with those
    tracks. A wall is the plane through its tracks' solved points, its normal
    toward the cameras. When the plane is upright enough, its outline reaches
-   down to the surface. [`footprint`](../blender_tools/tracksolve/footprint.py)
+   down to the surface. [`footprint`](../blender_tools/setbuild/footprint.py)
    grows the outline by the margin and is plain numpy.
 3. The room floor is a square plane below the surface, so a body that falls off
    the edge lands. Set Proxies stores its depth in solve units, typed or from
@@ -448,31 +462,30 @@ section, `bin/proxy` and `bin/holdout` all call it.
    surface or the scale changes, and the proxy report with it. Set Proxies and
    Add Holdout remove an earlier drop, whose bake no longer fits the room.
 
-[`drop`](../blender_tools/tracksolve/drop.py) drops cubes, or copies of an
-object or of a collection's objects. They come from the open file or are
-appended from another `.blend`, and the appended blocks are removed after use.
-Each source becomes one mesh with its rotation and scale applied, centred on its
-bounding box. It takes a convex hull shape when it fills 90% of its hull, and
-the mesh shape otherwise.
-[`placement`](../blender_tools/tracksolve/placement.py) is plain numpy. It gives
-each body a rotation within the tilt and spin ranges and a scale in the scale
-range, all from the seed. Landing points sit two body sizes inside the surface's
-outline, so a body that tumbles on landing stays on the surface. Every camera
-sees them, through the clip's `Lens`, from the first frame until the bodies can
-be down, so a body near the frame's edge lands where the footage shows it.
-`Lens.shown` counts a point as seen when it is in front of the camera and the
-distortion does not fold it back into the frame from past the lens's edge. Each
-body starts at the drop height, or higher until the first frame does not show
-it. The surface, the walls and the holdouts are the passive colliders of the
-bake.
+[`drop`](../blender_tools/simulate/drop.py) drops cubes, or copies of an object
+or of a collection's objects. They come from the open file or are appended from
+another `.blend`, and the appended blocks are removed after use. Each source
+becomes one mesh with its rotation and scale applied, centred on its bounding
+box. It takes a convex hull shape when it fills 90% of its hull, and the mesh
+shape otherwise. [`placement`](../blender_tools/simulate/placement.py) is plain
+numpy. It gives each body a rotation within the tilt and spin ranges and a scale
+in the scale range, all from the seed. Landing points sit two body sizes inside
+the surface's outline, so a body that tumbles on landing stays on the surface.
+Every camera sees them, through the clip's `Lens`, from the first frame until
+the bodies can be down, so a body near the frame's edge lands where the footage
+shows it. `Lens.shown` counts a point as seen when it is in front of the camera
+and the distortion does not fold it back into the frame from past the lens's
+edge. Each body starts at the drop height, or higher until the first frame does
+not show it. The surface, the walls and the holdouts are the passive colliders
+of the bake.
 
 ## Smoke
 
-[`smoke`](../blender_tools/tracksolve/smoke.py) bakes Mantaflow smoke, fire or
+[`smoke`](../blender_tools/simulate/smoke.py) bakes Mantaflow smoke, fire or
 both from a point clicked on the surface or from a mesh, such as a dropped body.
-It lives in `tracksolve` because it builds on the surface, scale, layout and
-render setup; the Smoke over Footage extension bundles that package and keeps
-its settings in `Scene.tracksolve_smoke`, apart from Auto Track's.
+It builds on the surface, scale, layout and render setup. The Smoke over Footage
+extension keeps its settings in `Scene.tracksolve_smoke`, apart from Auto
+Track's.
 
 1. A click is cast onto the surface and becomes a short cylinder of the
    emitter's radius, hidden from the render. An object emits from its surface,
@@ -494,7 +507,7 @@ its settings in `Scene.tracksolve_smoke`, apart from Auto Track's.
 
 ## Light
 
-[`light`](../blender_tools/tracksolve/light.py) makes the key light and the
+[`light`](../blender_tools/lightmatch/light.py) makes the key light and the
 world. `bin/light` and the panel's Light section call it, and `layout.rebuild`
 and the render setup call `apply_light`, so the light follows the surface and
 the scale. A new solve removes it with the rest of the setup.
@@ -503,7 +516,7 @@ the scale. A new solve removes it with the rest of the setup.
    holdout, from a BVH tree of the holdouts, or a solved track within 8 px above
    the surface. Its shadow point is the ray's meet with the surface. Both are
    stored in the solve's space, under `tracksolve_light`.
-2. [`shadows`](../blender_tools/tracksolve/shadows.py) is plain numpy. Each pair
+2. [`shadows`](../blender_tools/lightmatch/shadows.py) is plain numpy. Each pair
    gives a ray from the shadow through the object. A sun is the normalised sum
    of the rays. A point light is the point nearest every ray in the least
    squares sense. It is valid when it lies above every object and ahead of each

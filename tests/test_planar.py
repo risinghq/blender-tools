@@ -10,8 +10,8 @@ import pytest
 from conftest import BLENDER_TIMEOUT, ROOT, blender_binary, printed, run_blender, track
 
 from blender_tools.core.lens import Lens
-from blender_tools.tracksolve import quad3d
-from blender_tools.tracksolve.quad import carry, inside
+from blender_tools.planar import quad3d
+from blender_tools.planar.quad import carry, inside
 
 REFUSED = 2
 REFERENCE = 30

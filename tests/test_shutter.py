@@ -3,8 +3,8 @@ import math
 import numpy as np
 import pytest
 
+from blender_tools.autotrack.shutter import rolling_shutter
 from blender_tools.core.lens import Lens
-from blender_tools.tracksolve.shutter import rolling_shutter
 
 SIZE = (640, 360)
 LENS = Lens("POLYNOMIAL", 560.0, (320.0, 180.0), SIZE, {})

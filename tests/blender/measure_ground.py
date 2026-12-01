@@ -19,10 +19,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from blender_tools.core import rays  # noqa: E402
 from blender_tools.core.fixtures import MARKER_PAD  # noqa: E402
 from blender_tools.core.lens import Lens  # noqa: E402
-from blender_tools.tracksolve import rays  # noqa: E402
-from blender_tools.tracksolve.scene import marker_pixels, solved_points  # noqa: E402
+from blender_tools.core.scene import marker_pixels, solved_points  # noqa: E402
 
 ON_GROUND = 0.03
 ABOVE_GROUND = 0.08

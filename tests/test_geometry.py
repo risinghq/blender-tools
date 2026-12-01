@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from blender_tools.tracksolve.geometry import homography_residual, implausible_points
+from blender_tools.core.geometry import homography_residual, implausible_points
 
 FOCAL = 800.0
 CENTRE = np.array([480.0, 270.0])

@@ -2,9 +2,9 @@ import textwrap
 
 import bpy
 
-from .tracksolve.scene import SMOKE_KEY, stored
-from .tracksolve.smoke import DEFAULTS, KINDS, add_smoke, clear_smoke, smoke_refusal
-from .tracksolve.summary import smoke_lines
+from .core.scene import SMOKE_KEY, stored
+from .simulate.smoke import DEFAULTS, KINDS, add_smoke, clear_smoke, smoke_refusal
+from .simulate.summary import smoke_lines
 
 
 def _clip(context):

@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from blender_tools.tracksolve.grain import _gaussian
-from blender_tools.tracksolve.motion_blur import blur_length, shutter
+from blender_tools.platecomp.grain import _gaussian
+from blender_tools.platecomp.motion_blur import blur_length, shutter
 
 
 def _texture(seed, blur=None):

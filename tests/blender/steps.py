@@ -33,6 +33,7 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from blender_tools.core import contract  # noqa: E402
 from blender_tools.core.footage import SRGB, Frames  # noqa: E402
 from blender_tools.core.lens_maps import clip_lens  # noqa: E402
 from blender_tools.core.scene import (  # noqa: E402
@@ -52,7 +53,6 @@ from blender_tools.platecomp.render import setup_render  # noqa: E402
 from blender_tools.setbuild.densify import densify  # noqa: E402
 from blender_tools.setbuild.layout import add_holdout, remove_holdout, set_proxies  # noqa: E402
 from blender_tools.setbuild.surface import (  # noqa: E402
-    clear_setup,
     clicked_scale,
     find_surface,
     orient,
@@ -63,7 +63,6 @@ from blender_tools.setbuild.surface import (  # noqa: E402
 )
 from blender_tools.simulate.drop import (  # noqa: E402
     _bake,
-    _free_bake,
     _rigid_world,
     drop_cubes,
     drop_objects,
@@ -175,7 +174,7 @@ def gravity(scene, clip, vector):
 def place(scene, clip, name, point):
     """Take the dropped body name out of the simulation, upright, its
     lowest point on the surface at point."""
-    _free_bake(scene)
+    contract._free_bake(scene)
     obj = bpy.data.objects[name]
     scene.rigidbody_world.collection.objects.unlink(obj)
     obj.rotation_quaternion = (1, 0, 0, 0)
@@ -188,7 +187,7 @@ def fall(scene, clip, name, height):
     """Move the dropped body name, upright, past the surface plane's +X
     edge by its own size, height above the surface, and bake the drop
     again with it still in the simulation."""
-    _free_bake(scene)
+    contract._free_bake(scene)
     surface = tagged(SURFACE)[0]
     edge = max((surface.matrix_world @ Vector(c)).x for c in surface.bound_box)
     obj = bpy.data.objects[name]
@@ -370,7 +369,7 @@ STEPS = {
     "clicked": lambda s, c, frame, pixels, length, preset=None: clicked_scale(
         s, c, frame, pixels, length, preset
     ),
-    "clear": lambda s, c: clear_setup(s),
+    "clear": lambda s, c: contract.clear(s, *contract.AFTER_SOLVE),
     "detach": detach,
     "unsolved_click": unsolved_click,
     "tilt": tilt,

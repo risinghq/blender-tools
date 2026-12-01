@@ -111,6 +111,26 @@ version of each wheel name, so a shared wheel would let one extension run code
 built for another. Vendored copies live under each extension's own module name
 and never meet the repository's `blender_tools` on `sys.path`.
 
+### Steps across extensions
+
+Vendored copies share no Python state, so one extension never calls another.
+Steps meet only in Blender data: the scene keys each step stores, the
+`tracksolve_role` tag on each object a step makes, and one handler.
+[`core/contract`](../blender_tools/core/contract.py) names each step's keys and
+roles, so any extension can clear a later step without importing it:
+
+- A new solve clears every step after it (`contract.AFTER_SOLVE`).
+- A new surface, scale or layout clears the drop (`contract.DROP`).
+- A step that changes the set calls `contract.set_changed`, which bumps the
+  scene's `tracksolve_set` revision. Light Match registers a
+  `depsgraph_update_post` handler that rebuilds a stored light whose recorded
+  revision differs. It records the revision before it rebuilds, so a failing
+  rebuild does not loop.
+
+Each extension works alone. Without Light Match, no light is stored, and the
+render uses the fixed sun and grey world from
+[`core/lighting`](../blender_tools/core/lighting.py).
+
 ## Build and version
 
 `tools/build.py` runs these steps:
@@ -513,9 +533,13 @@ Track's.
 ## Light
 
 [`light`](../blender_tools/lightmatch/light.py) makes the key light and the
-world. `bin/light` and the Light tab call it, and `layout.rebuild` and the
-render setup call `apply_light`, so the light follows the surface and the scale.
-A new solve removes it with the rest of the setup.
+world. `bin/light` and the Light tab call it. A stored light follows the surface
+and the scale through the set revision (see
+[Steps across extensions](#steps-across-extensions)): `apply_light` records the
+revision it was built on, and a `depsgraph_update_post` handler rebuilds the
+light when the revision moves. The render setup keeps a stored light and adds
+the fixed sun and grey world only when none is stored. A new solve removes the
+light with the rest of the setup.
 
 1. A shadow pair's object point is where the ray through its pixel meets a
    holdout, from a BVH tree of the holdouts, or a solved track within 8 px above

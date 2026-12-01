@@ -14,10 +14,12 @@ from .lightmatch.light import (
     light_refusal,
     light_report,
     light_step,
+    register_follow,
     set_kind,
     set_mode,
     set_penumbra,
     set_reference,
+    unregister_follow,
 )
 from .lightmatch.summary import light_lines
 
@@ -418,9 +420,11 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.tracksolve_light = bpy.props.PointerProperty(type=LIGHTMATCH_settings)
+    register_follow()
 
 
 def unregister():
+    unregister_follow()
     del bpy.types.Scene.tracksolve_light
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

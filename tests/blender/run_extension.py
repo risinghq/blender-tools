@@ -13,8 +13,9 @@ on a corner of the rectangle and a point
 40 pixels below it, Add Holdout over three of those corners at a typed height,
 Click Shadow Pair on the holdout's top and a point on the surface in front
 of it, Clear Light, saves the scene as BLEND and presses Bake Environment
-in Shadow Pairs mode with no pair, clicks the shadow pair again, Drop
-Cubes, and Planar Track on a quad of the ground in the first frame. Prints
+in Shadow Pairs mode with no pair, clicks the shadow pair again, moves the
+key light and presses Set Scale again, which rebuilds it, then Drop Cubes,
+and Planar Track on a quad of the ground in the first frame. Prints
 "EXTRESULT " and the results of the operators, "EXTREPORT " and the
 tracking report stored on the scene, and "EXTSTEPS " and JSON of what the
 later steps stored.
@@ -139,6 +140,12 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     results["click_shadow_pair"] = sorted(
         bpy.ops.tracksolve.click_shadow_pair(frame=frame, points=pair)
     )
+    key = next(o for o in bpy.data.objects if o.get("tracksolve_role") == "light")
+    fitted = key.matrix_world.translation.copy()
+    key.location.x += 5.0
+    select([found[0], found[-1]])
+    results["set_scale_again"] = sorted(bpy.ops.tracksolve.set_scale())
+    results["light_rebuilt"] = (key.matrix_world.translation - fitted).length
     scene.tracksolve_drop.drop_count = 3
     results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())
     scene.tracksolve_planar.planar_corners = GROUND_QUAD

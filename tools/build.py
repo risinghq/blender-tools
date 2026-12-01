@@ -26,12 +26,12 @@ from blender_tools.core.runner import binary  # noqa: E402
 
 CODE = ROOT / "blender_tools"
 ADDONS = {
-    "track_solve": ["core", "autotrack", "setbuild", "lightmatch", "simulate", "platecomp"],
-    "set_from_footage": ["core", "setbuild", "lightmatch", "simulate", "platecomp"],
+    "track_solve": ["core", "autotrack"],
+    "set_from_footage": ["core", "setbuild"],
     "light_match": ["core", "lightmatch"],
-    "drop": ["core", "simulate", "platecomp", "lightmatch"],
+    "drop": ["core", "simulate", "platecomp"],
     "planar_insert": ["core", "planar"],
-    "smoke": ["core", "simulate", "platecomp", "lightmatch"],
+    "smoke": ["core", "simulate", "platecomp"],
 }
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 

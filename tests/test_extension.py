@@ -41,6 +41,8 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     assert results.pop("light_after_clear") is None
     assert "Click a shadow pair first" in results.pop("bake_in_shadows_mode")
     assert results.pop("light_after_bake") is None
+    # Set Scale, in set_from_footage, rebuilds the light light_match made.
+    assert results.pop("light_rebuilt") < 1e-5
     assert not list(tmp_path.glob("*environment*"))
     assert results == dict.fromkeys(results, ["FINISHED"])
     report = printed(output, "EXTREPORT ")

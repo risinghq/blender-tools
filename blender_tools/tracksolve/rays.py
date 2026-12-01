@@ -2,8 +2,8 @@
 that cameras' rays agree on. Plain numpy, no bpy.
 
 A camera is the 4x4 world matrix the solve stores, looking down -Z with +Y
-up. A lens is a blender_tools.lens.Lens, which owns the pixel convention and
-the distortion models.
+up. A lens is a core.lens.Lens, which owns the pixel convention and the
+distortion models.
 """
 
 import numpy as np

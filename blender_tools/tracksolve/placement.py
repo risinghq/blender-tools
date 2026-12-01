@@ -1,7 +1,7 @@
 """Where dropped bodies start and land. Plain numpy, no bpy.
 
 Cameras are (world matrix, lens) pairs: the matrix looks down -Z and may
-carry a uniform scale, and lens is the clip's blender_tools.lens.Lens, so a
+carry a uniform scale, and lens is the clip's core.lens.Lens, so a
 point is in view where the distorted plate shows it.
 
 A body is the corners of its bounding box about its origin, scaled and not

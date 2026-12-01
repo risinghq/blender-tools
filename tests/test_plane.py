@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from tracksolve.plane import (
+from blender_tools.tracksolve.plane import (
     default_pick,
     find_threshold,
     fit_surface,

@@ -5,8 +5,10 @@ uv run python tools/build.py [--out DIR]
 The version is 1.<commits>.0+<hash>: the commit count from git, so each
 commit builds a version Blender offers as an update, and a hash of the
 files built, so a build of other files is another version even without a
-commit. blender_tools goes into each extension as a wheel at that
-version; each extension's own packages are copied in.
+commit. Each extension gets its own copy of core and of its feature
+packages as sub-modules: Blender's extension platform forbids one extension
+depending on another, and keeps one copy of a wheel name for every installed
+extension, so a shared wheel would let one extension run another's code.
 """
 
 import argparse
@@ -20,32 +22,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from blender_tools.runner import binary  # noqa: E402
+from blender_tools.core.runner import binary  # noqa: E402
 
-ADDONS = {"track_solve": ["tracksolve"], "smoke": ["tracksolve"]}
-SHARED = "blender_tools"
-WHEEL_PROJECT = """\
-[project]
-name = "{name}"
-version = "{version}"
-requires-python = ">=3.11"
-
-[build-system]
-requires = ["uv_build>=0.9,<0.14"]
-build-backend = "uv_build"
-
-[tool.uv.build-backend]
-module-root = ""
-"""
+CODE = ROOT / "blender_tools"
+ADDONS = {"track_solve": ["core", "tracksolve"], "smoke": ["core", "tracksolve"]}
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 
 def sources():
     """The folders whose files go into a build."""
-    folders = [ROOT / SHARED]
+    folders = []
     for addon, packages in ADDONS.items():
-        folders += [ROOT / "extensions" / addon, *(ROOT / p for p in packages)]
-    return folders
+        folders += [ROOT / "extensions" / addon, *(CODE / p for p in packages)]
+    return list(dict.fromkeys(folders))
 
 
 def content_hash(folders):
@@ -72,28 +61,14 @@ def version():
     return f"1.{count}.0+{content_hash(sources())}"
 
 
-def wheel(stamp, scratch):
-    """Build the blender_tools wheel at version stamp and return its path."""
-    stage = scratch / "wheel"
-    shutil.copytree(ROOT / SHARED, stage / SHARED, ignore=IGNORE)
-    (stage / "pyproject.toml").write_text(WHEEL_PROJECT.format(name=SHARED, version=stamp))
-    subprocess.run(
-        ["uv", "build", "--wheel", "--quiet", "--out-dir", str(scratch / "wheels"), str(stage)],
-        check=True,
-    )
-    return next((scratch / "wheels").glob(f"{SHARED}-{stamp}-*.whl"))
-
-
-def stage_addon(addon, packages, stamp, built, scratch):
+def stage_addon(addon, packages, stamp, scratch):
     """The extension folder of addon, ready for Blender to build."""
     stage = scratch / addon
     shutil.copytree(ROOT / "extensions" / addon, stage, ignore=IGNORE)
     for package in packages:
-        shutil.copytree(ROOT / package, stage / package, ignore=IGNORE)
-    (stage / "wheels").mkdir()
-    shutil.copy(built, stage / "wheels")
+        shutil.copytree(CODE / package, stage / package, ignore=IGNORE)
     manifest = stage / "blender_manifest.toml"
-    stamped = f'version = "{stamp}"\nwheels = ["./wheels/{built.name}"]\n'
+    stamped = f'version = "{stamp}"\n'
     manifest.write_text(stamped + manifest.read_text(encoding="utf-8"), encoding="utf-8")
     return stage
 
@@ -113,9 +88,8 @@ def build(out):
     out.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp)
-        built = wheel(stamp, scratch)
         for addon, packages in ADDONS.items():
-            stage = stage_addon(addon, packages, stamp, built, scratch)
+            stage = stage_addon(addon, packages, stamp, scratch)
             blender("build", "--source-dir", str(stage), "--output-dir", str(out))
     blender("server-generate", "--repo-dir", str(out), "--html")
     return stamp

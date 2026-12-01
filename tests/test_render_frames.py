@@ -1,4 +1,4 @@
-from tracksolve import render_frames
+from blender_tools.tracksolve import render_frames
 
 
 def test_clearing_a_range_keeps_the_frames_outside_it(tmp_path):

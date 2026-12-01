@@ -12,8 +12,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from blender_tools.lens import Lens
-from blender_tools.runner import LINUX_BLENDER, run_local
+from blender_tools.core.lens import Lens
+from blender_tools.core.runner import LINUX_BLENDER, run_local
 
 ROOT = Path(__file__).resolve().parents[1]
 BLENDER_TIMEOUT = 900
@@ -29,7 +29,7 @@ def blender_binary():
 def run_blender(*args, env=None, factory=True):
     """Run Blender in the background and return its output. With factory,
     it starts without the user's preferences and extensions, so an installed
-    blender_tools wheel cannot stand in for the repository's."""
+    extension's code cannot stand in for the repository's."""
     startup = ["--factory-startup"] if factory else []
     cmd = [blender_binary(), "-b", *startup, "--python-exit-code", "1", *map(str, args)]
     proc = subprocess.run(
@@ -86,7 +86,7 @@ def repository(tmp_path_factory):
 FIXTURE_CACHE = (
     Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "blender-tools" / "fixtures"
 )
-FIXTURE_SOURCES = ("blender_tools/fixtures.py", "blender_tools/panorama.py")
+FIXTURE_SOURCES = ("blender_tools/core/fixtures.py", "blender_tools/core/panorama.py")
 
 
 @contextmanager
@@ -100,7 +100,7 @@ def _locked(path):
 
 
 def _rendered(kind):
-    """The folder of the clips blender_tools.fixtures renders for kind.
+    """The folder of the clips blender_tools.core.fixtures renders for kind.
 
     The render is a pure function of the fixture code and the Blender that
     runs it, so the clips live in FIXTURE_CACHE under their hash and render
@@ -118,7 +118,7 @@ def _rendered(kind):
             partial = FIXTURE_CACHE / f"{kind}.partial"
             code, tail = run_local(
                 str(blender),
-                module="blender_tools.fixtures",
+                module="blender_tools.core.fixtures",
                 args=[partial, kind],
                 show=lambda _: None,
             )

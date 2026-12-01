@@ -1,6 +1,6 @@
 import sys
 
-from blender_tools.runner import TAIL, stream
+from blender_tools.core.runner import TAIL, stream
 
 LOUD_FAILURE = """
 import sys

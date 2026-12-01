@@ -5,8 +5,8 @@ import sys
 import pytest
 from conftest import ROOT, blender_binary
 
-from blender_tools.install import MODULE, file_url, state
-from blender_tools.job import REFUSED
+from blender_tools.core.install import MODULE, file_url, state
+from blender_tools.core.job import REFUSED
 
 
 @pytest.mark.parametrize(

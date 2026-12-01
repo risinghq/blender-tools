@@ -5,8 +5,8 @@ import sys
 import pytest
 from conftest import ROOT
 
-from blender_tools import ingest
-from blender_tools.plate import focal_from_35mm
+from blender_tools.core import ingest
+from blender_tools.core.plate import focal_from_35mm
 
 pytestmark = pytest.mark.skipif(
     not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe"

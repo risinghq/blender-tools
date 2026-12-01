@@ -4,8 +4,7 @@ the compositor nodes that give the CG the same grain."""
 import bpy
 import numpy as np
 
-from blender_tools.footage import footage_key, plate_frames, to_srgb
-
+from ..core.footage import footage_key, plate_frames, to_srgb
 from .grain import EXPONENT, SLOPE, TOE, fit, statistics
 from .scene import GRAIN_KEY, store, stored
 

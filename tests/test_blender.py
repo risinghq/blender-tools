@@ -9,7 +9,7 @@ from conftest import BLENDER_TIMEOUT, ROOT, blender_binary
 SCRIPTS = {
     "a script that writes its outputs": (
         "import json, sys, bpy\n"
-        "from blender_tools import session\n"
+        "from blender_tools.core import session\n"
         "out = session.out_dir()\n"
         "args = sys.argv[sys.argv.index('--') + 1 :]\n"
         "(out / 'result.json').write_text(json.dumps({'args': args, "
@@ -21,7 +21,7 @@ SCRIPTS = {
         "ok",
     ),
     "a script that refuses": (
-        "from blender_tools.job import refuse\nrefuse('nothing to do')\n",
+        "from blender_tools.core.job import refuse\nrefuse('nothing to do')\n",
         2,
         "refused",
     ),

@@ -4,8 +4,7 @@ cameras."""
 
 import numpy as np
 
-from blender_tools.lens_maps import clip_lens
-
+from ..core.lens_maps import clip_lens
 from . import plane, rays
 from .editor import ClipEditor
 from .options import resolve

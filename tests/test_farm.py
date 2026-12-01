@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import BLENDER_TIMEOUT, ROOT, blender_binary, done, oriented
 
-from blender_tools import farm
+from blender_tools.core import farm
 
 FAKE_CAP = """#!/usr/bin/env python3
 import os, subprocess, sys

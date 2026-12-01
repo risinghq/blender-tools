@@ -6,9 +6,8 @@ from pathlib import Path
 
 import bpy
 
-from blender_tools.grid import numbered_grid
-from blender_tools.sheet import clip_render, render_sheet, write_video
-
+from ..core.grid import numbered_grid
+from ..core.sheet import clip_render, render_sheet, write_video
 from .scene import tag, tagged
 
 INSERTS = "planar inserts"

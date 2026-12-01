@@ -5,8 +5,7 @@ from pathlib import Path
 
 import bpy
 
-from blender_tools.sheet import changed, render_sheet, write_video
-
+from ..core.sheet import changed, render_sheet, write_video
 from . import render_frames as frame_files
 from .grain_nodes import add_grain, plate_grain
 from .light import apply_light

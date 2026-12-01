@@ -16,9 +16,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from blender_tools.sheet import clip_render, render_tile  # noqa: E402
-from tracksolve.insert import INSERTS  # noqa: E402
-from tracksolve.scene import tagged  # noqa: E402
+from blender_tools.core.sheet import clip_render, render_tile  # noqa: E402
+from blender_tools.tracksolve.insert import INSERTS  # noqa: E402
+from blender_tools.tracksolve.scene import tagged  # noqa: E402
 
 args = sys.argv[sys.argv.index("--") + 1 :]
 out = Path(args[0])

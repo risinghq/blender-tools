@@ -13,14 +13,13 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from blender_tools import farm
-from blender_tools import job as jobs
-from blender_tools import report as reports
-from blender_tools.runner import Remote, RemoteError, host_path
-
+from ..core import farm
+from ..core import job as jobs
+from ..core import report as reports
+from ..core.runner import Remote, RemoteError, host_path
 from . import render_frames as frame_files
 
-MODULE = "tracksolve.headless"
+MODULE = "blender_tools.tracksolve.headless"
 
 
 def _plan(blend, args, staging, blender):

@@ -12,7 +12,7 @@ when the script and its steps end, when either raises, and after the spec's
 timeout whatever happens.
 
 A spec with "relocate" first points the open .blend at the sent copies of
-the files it reads, as blender_tools.relocate lists them.
+the files it reads, as core.relocate lists them.
 
 When the spec names an output folder, run.json there records how the run
 ended: "ok", "refused", "error" with the traceback, or "timeout".

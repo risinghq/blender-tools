@@ -3,8 +3,7 @@ stored on the scene for the render's motion blur."""
 
 import numpy as np
 
-from blender_tools.footage import footage_key, plate_frames, to_srgb
-
+from ..core.footage import footage_key, plate_frames, to_srgb
 from .motion_blur import MOVING, STILL, blur_length, shutter
 from .scene import SHUTTER_KEY, store, stored
 

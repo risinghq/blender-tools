@@ -18,8 +18,7 @@ import numpy as np
 from mathutils import Matrix
 from mathutils.geometry import convex_hull_2d
 
-from blender_tools.lens_maps import clip_lens
-
+from ..core.lens_maps import clip_lens
 from . import footprint, plane, rays
 from .drop import clear_drop
 from .light import apply_light

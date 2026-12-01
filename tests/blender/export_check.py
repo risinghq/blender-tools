@@ -20,9 +20,9 @@ from mathutils import Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from blender_tools import lens as lenses  # noqa: E402
-from blender_tools.lens_maps import clip_lens  # noqa: E402
-from tracksolve.scene import solver_camera  # noqa: E402
+from blender_tools.core import lens as lenses  # noqa: E402
+from blender_tools.core.lens_maps import clip_lens  # noqa: E402
+from blender_tools.tracksolve.scene import solver_camera  # noqa: E402
 
 IMPORT = {
     "fbx": lambda path: bpy.ops.import_scene.fbx(filepath=path),

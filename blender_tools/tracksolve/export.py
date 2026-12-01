@@ -5,9 +5,8 @@ from contextlib import contextmanager
 
 import bpy
 
-from blender_tools import lens as lenses
-from blender_tools.lens_maps import clip_lens
-
+from ..core import lens as lenses
+from ..core.lens_maps import clip_lens
 from .scene import DROPPED, HOLDOUT, PROXY, SURFACE, solver_camera, tagged
 
 ROLES = (SURFACE, PROXY, HOLDOUT, DROPPED)

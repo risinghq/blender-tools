@@ -6,8 +6,7 @@ import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
-from blender_tools import plate as plates
-
+from .core import plate as plates
 from .tracksolve import track_clip
 from .tracksolve.densify import densify, densify_refusal, densify_wall
 from .tracksolve.drop import drop_objects, drop_refusal

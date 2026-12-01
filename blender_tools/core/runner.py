@@ -2,7 +2,7 @@
 from WSL, or on a fleet host through cap. Plain Python, no bpy.
 
 Every run starts Blender with BOOT, which hands a spec to
-blender_tools.session. The spec names a script file or a module, its
+blender_tools.core.session. The spec names a script file or a module, its
 arguments, the folder its outputs go to, and the paths sent with it.
 """
 
@@ -18,7 +18,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT = 600.0
 LINUX_BLENDER = Path.home() / ".cache/cap/blender/blender-5.3.0-linux-x64/blender"
 WINDOWS_BLENDER = Path(r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe")
@@ -27,7 +27,7 @@ REMOTE_RUNS = '"$HOME"/.cache/blender-tools/runs'
 BOOT = (
     "import os, sys; sys.dont_write_bytecode = True; "
     "sys.path.insert(0, os.path.abspath({root!r})); "
-    "from blender_tools import session; session.start()"
+    "from blender_tools.core import session; session.start()"
 )
 TAIL = 40
 

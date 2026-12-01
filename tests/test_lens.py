@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from blender_tools.lens import Lens, canvas, redistort_map, round_trip, undistort_map
+from blender_tools.core.lens import Lens, canvas, redistort_map, round_trip, undistort_map
 
 SIZE = (480, 270)
 FOCAL = 325.0

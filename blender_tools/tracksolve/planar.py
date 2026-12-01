@@ -22,8 +22,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
-from blender_tools.lens_maps import clip_lens
-
+from ..core.lens_maps import clip_lens
 from . import quad as quads
 from . import quad3d
 from .editor import ClipEditor

@@ -6,11 +6,10 @@ from pathlib import Path
 
 import bpy
 
-from blender_tools import plate as plates
-from blender_tools import relocate
-from blender_tools.job import main, refuse, say
-from blender_tools.lens_maps import write_lens
-
+from ..core import plate as plates
+from ..core import relocate
+from ..core.job import main, refuse, say
+from ..core.lens_maps import write_lens
 from . import insert as inserts
 from . import light as lights
 from . import planar as planars

@@ -26,6 +26,7 @@ commands in `blender_tools.cli`.
 | [`extensions/smoke/`](../extensions/smoke/)                       | Smoke over Footage: the Smoke tab.                                                                                                                            |
 | [`bin/`](../bin/)                                                 | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                                                               |
 | [`tools/build.py`](../tools/build.py)                             | Builds every extension and the extension repository into `dist/`.                                                                                             |
+| [`tools/demos.py`](../tools/demos.py)                             | Builds a demo `.blend` and its footage for each extension into `dist/demos/`, with `tools/open_clip.py` for the clips it leaves untracked.                    |
 | [`tools/install-blender.sh`](../tools/install-blender.sh)         | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                                                                 |
 | [`tests/`](../tests/)                                             | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                                                            |
 
@@ -52,7 +53,7 @@ commands in `blender_tools.cli`.
 | [`panorama`](../blender_tools/core/panorama.py)   | no  | Equirectangular panoramas as Blender's Environment Texture reads them: each pixel's direction and solid angle, the fill of unseen directions, irradiance, and the brightest cap. |
 | [`install`](../blender_tools/core/install.py)     | no  | `bin/install`: adds the built repository to a Blender and installs or updates its extensions.                                                                                    |
 | [`scene`](../blender_tools/core/scene.py)         | yes | The scene, tracking settings, the solved camera, and the keys the steps store.                                                                                                   |
-| [`panel`](../blender_tools/core/panel.py)         | yes | What every extension's panel shares: the open clip, poll refusals, running a step, result rows and boxes, and clicked corners drawn over the footage.                            |
+| [`panel`](../blender_tools/core/panel.py)         | yes | What every extension's panel shares: the open clip, poll refusals, running a step, presets, result rows and boxes, and clicked corners drawn over the footage.                   |
 | [`editor`](../blender_tools/core/editor.py)       | yes | The Movie Clip Editor context and every `bpy.ops` call the tracker makes.                                                                                                        |
 | [`tracks`](../blender_tools/core/tracks.py)       | no  | Feature detection, tracking, and the set of tracks the solver may use.                                                                                                           |
 | [`options`](../blender_tools/core/options.py)     | no  | Tracking options for the camera and the planar track. Pixel sizes are for 1080 lines and scale to the clip.                                                                      |
@@ -451,6 +452,13 @@ raises `ValueError` and leaves them as they were.
 
 [`lengths`](../blender_tools/setbuild/lengths.py) holds the presets and sheet
 sizes. It is plain Python, so `bin/scale` lists the presets without numpy.
+[`simulate/presets`](../blender_tools/simulate/presets.py) and
+[`lightmatch/references`](../blender_tools/lightmatch/references.py) hold the
+drop, smoke and reference-surface presets the same way. A preset's keys are the
+shell flags: [`shell`](../blender_tools/cli/shell.py) sets them as the parser's
+defaults, so a flag given beside `--preset` wins, and
+[`panel.PresetOperator`](../blender_tools/core/panel.py) sets the matching scene
+properties from a panel's header menu.
 
 ## Proxies, holdouts and drop
 

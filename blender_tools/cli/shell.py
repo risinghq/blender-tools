@@ -8,7 +8,9 @@ from pathlib import Path
 
 from ..core import job as jobs
 from ..core.runner import binary, host_path
+from ..lightmatch.references import REFERENCES
 from ..setbuild.lengths import PRESETS, RECTANGLES
+from ..simulate.presets import DROP, SMOKE
 from . import fleet_render
 
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
@@ -26,6 +28,27 @@ SMOKE_DEFAULTS = {
     "above": (0.6, "the domain's reach above the emitter's path"),
     "density": (20.0, "the smoke material's density"),
 }
+STEP_PRESETS = {"drop": DROP, "smoke": SMOKE, "light": REFERENCES}
+
+
+def _preset_flag(parser, presets, text):
+    named = "; ".join(f"{key}: {about}" for key, (_, about, _) in presets.items())
+    parser.add_argument("--preset", choices=list(presets), help=f"{text}. {named}")
+
+
+def _parse(parser, name, argv):
+    """argv parsed, with a step's --preset values as the defaults, so a flag
+    given beside the preset wins."""
+    args = vars(parser.parse_args(argv))
+    if name not in STEP_PRESETS:
+        return args
+    preset = args.pop("preset")
+    if preset is None:
+        return args
+    parser.set_defaults(**STEP_PRESETS[name][preset][2])
+    args = vars(parser.parse_args(argv))
+    args.pop("preset")
+    return args
 
 
 def _surface(parser):
@@ -182,6 +205,7 @@ def _drop(parser):
         metavar="MIN,MAX",
         help="scale each body by a random factor in this range (default 1,1)",
     )
+    _preset_flag(parser, DROP, "set the values this preset names")
 
 
 def _drop_source(args):
@@ -218,6 +242,7 @@ def _smoke(parser):
     parser.add_argument(
         "--no-noise", dest="noise", action="store_false", help="bake without the noise upres"
     )
+    _preset_flag(parser, SMOKE, "set the values this preset names")
 
 
 def _smoke_error(args):
@@ -406,6 +431,7 @@ def _light(parser):
         help="in soft mode, the share of the reference's light from a large soft key where the "
         "environment is brightest (default 0)",
     )
+    _preset_flag(parser, REFERENCES, "with --reference, the surface's albedo")
 
 
 def _light_error(args):
@@ -420,7 +446,7 @@ def _light_error(args):
     if args["reference"] and len(args["reference"]) < 4:
         return "--reference takes a frame and 3 or more points"
     if not args["reference"] and (args["albedo"] is not None or args["ambient"] is not None):
-        return "--albedo and --ambient go with --reference"
+        return "--albedo, --ambient and --preset go with --reference"
     if args["mode"] == "shadows" and args["soft_key"] is not None:
         return "--soft-key goes with --mode soft"
     keys = ("pairs", "type", "penumbra", "reference", "environment", "mode")
@@ -540,7 +566,7 @@ def arguments(name, argv):
     parser = argparse.ArgumentParser(prog=name)
     parser.add_argument("blend", type=Path, help="the solved .blend bin/track wrote")
     STEPS[name][0](parser)
-    args = vars(parser.parse_args(argv))
+    args = _parse(parser, name, argv)
     if name == "surface":
         if args["tracks"] and args["find"]:
             parser.error("name 3 or more tracks, or pass --find")

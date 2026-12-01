@@ -146,6 +146,9 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     select([found[0], found[-1]])
     results["set_scale_again"] = sorted(bpy.ops.tracksolve.set_scale())
     results["light_rebuilt"] = (key.matrix_world.translation - fitted).length
+    results["light_preset"] = sorted(bpy.ops.lightmatch.preset(name="grey-card"))
+    results["preset_albedo"] = scene.tracksolve_light.light_albedo
+    results["drop_preset"] = sorted(bpy.ops.drop.preset(name="dice"))
     scene.tracksolve_drop.drop_count = 3
     results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())
     scene.tracksolve_planar.planar_corners = GROUND_QUAD

@@ -234,9 +234,14 @@ def test_smoke_from_a_clicked_point_on_the_floor_rises(ground):
     click = true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0]
 
     at = ",".join(f"{v:.3f}" for v in click)
-    report = done("smoke", blend, "--at", 1, at, "--radius", 0.08, "--voxel", 0.04, "--no-noise")
+    report = done(
+        "smoke", blend, "--at", 1, at, "--radius", 0.08, "--preset", "draft", "--voxel", 0.04
+    )
 
     assert report["emitter"]["clicked"] is True, report["emitter"]
+    # Draft turns the noise pass off; the explicit voxel wins over its 0.02.
+    assert report["domain"]["noise"] is False
+    assert report["domain"]["voxel"] == 0.04
     assert report["plume"]["top"] > 0.3, report["plume"]
     assert blend.with_name("smoke-smoke").is_dir()
 

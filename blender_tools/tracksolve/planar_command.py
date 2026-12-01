@@ -4,10 +4,9 @@ import argparse
 import json
 from pathlib import Path
 
-from blender_tools import job as jobs
-from blender_tools import plate
-from blender_tools.runner import binary, host_path
-
+from ..core import job as jobs
+from ..core import plate
+from ..core.runner import binary, host_path
 from .options import PLANAR_DEFAULTS, parse_pairs
 
 DEFAULT_NAME = "Planar"
@@ -120,7 +119,7 @@ def main(argv=None):
     source, args = arguments(argv)
     blender = binary()
     spec, blend, files = job(source, args, blender)
-    jobs.run("planar", "tracksolve.headless", spec, blend=blend, blender=blender)
+    jobs.run("planar", "blender_tools.tracksolve.headless", spec, blend=blend, blender=blender)
     report = json.loads(files["report"].read_text(encoding="utf-8"))
     lines = [f"  - {reason}" for reason in report["reasons"]]
     lines += [f"{kind}: {path}" for kind, path in files.items() if kind != "report"]

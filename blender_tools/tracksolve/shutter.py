@@ -138,7 +138,7 @@ def _unexplained(frames, cameras_count, intrinsic_count, point_count):
 def rolling_shutter(lens, cameras, tracks, fps):
     """The readout time that best explains the residual of a solve.
 
-    lens is a blender_tools.lens.Lens, cameras maps a frame to its 4x4
+    lens is a core.lens.Lens, cameras maps a frame to its 4x4
     world matrix, tracks is a list of (bundle xyz, {frame: observed pixel
     position}), and fps the frame rate. Returns the readout in frames and
     milliseconds, the mean distance of the markers from their projections

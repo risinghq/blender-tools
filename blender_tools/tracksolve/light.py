@@ -31,12 +31,11 @@ from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import convex_hull_2d
 
-from blender_tools import panorama
-from blender_tools.footage import SCENE_LINEAR, plate_frames, to_srgb, write_panorama
-from blender_tools.lens import sample
-from blender_tools.lens_maps import clip_lens, read_image
-from blender_tools.sheet import changed, write_png
-
+from ..core import panorama
+from ..core.footage import SCENE_LINEAR, plate_frames, to_srgb, write_panorama
+from ..core.lens import sample
+from ..core.lens_maps import clip_lens, read_image
+from ..core.sheet import changed, write_png
 from . import plane, rays, shadows
 from .scene import (
     DROPPED,

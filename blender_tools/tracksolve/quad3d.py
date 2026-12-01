@@ -6,7 +6,7 @@ no bpy.
 
 Pixel positions are Blender's: x right and y up from the bottom left
 corner. Camera matrices are 4x4 world matrices looking down -Z with +Y up,
-as blender_tools.lens.Lens.project takes them. The insert's own positions
+as core.lens.Lens.project takes them. The insert's own positions
 run over the unit square from its bottom left corner, and its corners are
 in the quad's order: top left, top right, bottom right, bottom left.
 """
@@ -87,7 +87,7 @@ class Quad3D:
     def homography(self, camera, lens):
         """The homography from the insert's unit square to undistorted
         pixels of a camera at the 4x4 world matrix with lens, a
-        blender_tools.lens.Lens, scaled so its third row gives a positive
+        core.lens.Lens, scaled so its third row gives a positive
         weight where the plane is in front of the camera."""
         to_plane = quad_between(UNIT, self.shape)
         to_plane = to_plane / (np.array([0.5, 0.5, 1.0]) @ to_plane[2])
@@ -143,7 +143,7 @@ def _bent(lens, size, straight, edge=EDGE_PX):
 def view_corners(lens, size, h):
     """The quad's corners in pixels as the clip shows them, for the
     homography h from the insert's unit square to undistorted pixels, on an
-    image of size. lens, a blender_tools.lens.Lens, puts the distortion
+    image of size. lens, a core.lens.Lens, puts the distortion
     back; None when the clip has none.
 
     A plane track draws the insert by the homography through its 4 corners.

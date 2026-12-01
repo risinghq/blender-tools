@@ -172,9 +172,9 @@ def install(blender, repo, env):
     done += [
         f"{ours['module']}.{p} {versions[p]} is up to date" for p in versions if p not in changed
     ]
-    # The extensions share one blender_tools wheel, and Blender keeps an
-    # installed extension's copy of it, so every old one goes before any
-    # new one is enabled.
+    # Builds before the shared code was vendored installed one blender_tools
+    # wheel for all extensions, and Blender keeps an installed extension's
+    # copy of it, so every old one goes before any new one is enabled.
     for package in changed:
         if have.get(package) is not None:
             extension(blender, "remove", f"{ours['module']}.{package}", env=env)

@@ -16,8 +16,7 @@ import bmesh
 import bpy
 import numpy as np
 
-from blender_tools.lens_maps import clip_lens
-
+from ..core.lens_maps import clip_lens
 from . import placement, plane
 from .drop import NOT_PHYSICAL, drop_refusal
 from .render import setup_render

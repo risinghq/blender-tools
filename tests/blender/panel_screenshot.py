@@ -56,9 +56,9 @@ import sys
 import bpy
 import numpy as np
 
-from blender_tools import plate as plates
-from blender_tools import session
-from blender_tools.window import biggest_area, fill_window, screenshot, scroll_to_end
+from blender_tools.core import plate as plates
+from blender_tools.core import session
+from blender_tools.core.window import biggest_area, fill_window, screenshot, scroll_to_end
 
 DROP_COUNT = 8
 DROP_SIZE = 0.15

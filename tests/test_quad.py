@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from tracksolve import quad
+from blender_tools.tracksolve import quad
 
 REFERENCE = 10
 FRAMES = range(1, 31)

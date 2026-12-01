@@ -6,9 +6,8 @@ from pathlib import Path
 
 import bpy
 
-from blender_tools import plate as plates
-from blender_tools.lens_maps import clip_lens
-
+from ..core import plate as plates
+from ..core.lens_maps import clip_lens
 from .editor import ClipEditor, save_blend
 from .options import resolve
 from .scene import (

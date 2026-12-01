@@ -5,8 +5,7 @@ import json
 import bpy
 import numpy as np
 
-from blender_tools.lens_maps import clip_lens
-
+from ..core.lens_maps import clip_lens
 from . import plane, rays
 
 ROLE_KEY = "tracksolve_role"

@@ -4,10 +4,9 @@ import argparse
 import json
 from pathlib import Path
 
-from blender_tools import job as jobs
-from blender_tools import plate
-from blender_tools.runner import binary, host_path
-
+from ..core import job as jobs
+from ..core import plate
+from ..core.runner import binary, host_path
 from .options import DEFAULTS, parse_pairs
 
 
@@ -91,5 +90,5 @@ def main(argv=None):
     clip, out, options, name = arguments(argv)
     blender = binary()
     spec, files = job(clip, out, options, blender, name)
-    jobs.run("track", "tracksolve.headless", spec, blender=blender)
+    jobs.run("track", "blender_tools.tracksolve.headless", spec, blender=blender)
     print(summary(json.loads(files["report"].read_text(encoding="utf-8")), files))

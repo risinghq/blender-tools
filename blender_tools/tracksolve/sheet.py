@@ -7,7 +7,7 @@ import blf
 import imbuf
 import numpy as np
 
-from blender_tools.sheet import (
+from ..core.sheet import (
     DOT,
     RING_RADIUS,
     TILE_WIDTH,
@@ -18,7 +18,6 @@ from blender_tools.sheet import (
     write_png,
     write_sheet,
 )
-
 from .tracks import live_at
 
 LABEL_WIDTH = 1280

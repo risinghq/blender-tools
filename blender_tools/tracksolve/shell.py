@@ -6,9 +6,8 @@ bpy."""
 import argparse
 from pathlib import Path
 
-from blender_tools import job as jobs
-from blender_tools.runner import binary, host_path
-
+from ..core import job as jobs
+from ..core.runner import binary, host_path
 from . import fleet_render
 from .lengths import PRESETS, RECTANGLES
 
@@ -616,5 +615,5 @@ def main(name, argv=None):
     if fleet.get("hosts"):
         fleet_render.render(blend, {**args, **fleet}, files, blender)
     else:
-        jobs.run(name, "tracksolve.headless", spec, blend=blend, blender=blender)
+        jobs.run(name, "blender_tools.tracksolve.headless", spec, blend=blend, blender=blender)
     print("\n".join(f"{kind}: {path}" for kind, path in files.items()))

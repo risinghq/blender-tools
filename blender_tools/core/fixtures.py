@@ -1,6 +1,6 @@
 """Render the synthetic clips the tests of every addon use.
 
-Run as a module: runner.run_local(blender, module="blender_tools.fixtures",
+Run as a module: runner.run_local(blender, module="blender_tools.core.fixtures",
 args=[OUT_DIR, SET]), or bin/blender on this file with -- OUT_DIR SET. SET
 is "solve", the default, "shutter", "planar", "lit" or "room".
 
@@ -59,7 +59,7 @@ import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Euler, Matrix, Vector
 
-from blender_tools import panorama
+from . import panorama
 
 FRAMES = 60
 FPS = 24

@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from blender_tools import panorama
+from blender_tools.core import panorama
 
 WIDTH, HEIGHT = 128, 64
 DIRECTIONS = panorama.directions(WIDTH, HEIGHT)

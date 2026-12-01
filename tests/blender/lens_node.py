@@ -25,8 +25,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from blender_tools import lens as lenses  # noqa: E402
-from blender_tools.lens_maps import clip_lens, read_image  # noqa: E402
+from blender_tools.core import lens as lenses  # noqa: E402
+from blender_tools.core.lens_maps import clip_lens, read_image  # noqa: E402
 
 EDGE = 2
 

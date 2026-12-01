@@ -6,6 +6,7 @@ from pathlib import Path
 
 import bpy
 
+from ..core import contract
 from ..core import plate as plates
 from ..core.editor import ClipEditor, save_blend
 from ..core.lens_maps import clip_lens
@@ -18,7 +19,6 @@ from ..core.scene import (
     solved_camera,
 )
 from ..core.tracks import detect_and_track, drop_short, live_counts
-from ..setbuild.surface import clear_setup
 from .shutter import rolling_shutter
 from .solving import focal_curve, keyframe_candidates, parallax_survey, solve_rounds
 from .verdict import assess, focal_check, focal_range, little_parallax
@@ -99,7 +99,8 @@ def track_clip(path, options=None, save=None, log=None):
     if plate:
         clip.colorspace_settings.name = plate["plate"]["colour_space"]
     first, last = match_scene(scene, clip, plates.rate(plate) if plate else None)
-    clear_setup(scene)
+    if contract.clear(scene, *contract.AFTER_SOLVE):
+        scene.unit_settings.system = "METRIC"
     total = last - first + 1
     editor = ClipEditor(clip)
     configure_tracking(clip, o)

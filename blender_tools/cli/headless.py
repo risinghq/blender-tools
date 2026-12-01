@@ -397,4 +397,6 @@ COMMANDS = {
 }
 
 if __name__ == "__main__":
+    # As the light_match extension does, so a stored light follows the set.
+    lights.register_follow()
     main(COMMANDS)

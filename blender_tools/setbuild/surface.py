@@ -11,15 +11,13 @@ import numpy as np
 from mathutils import Matrix
 from mathutils.geometry import convex_hull_2d
 
-from ..core import plane
+from ..core import contract, plane
 from ..core.lens_maps import clip_lens
 from ..core.scene import (
     FOUND_KEY,
     METRES,
     ORIGIN,
-    POINTS_KEY,
     SCALE_KEY,
-    SURFACE,
     SURFACE_KEY,
     camera_matrices,
     camera_refusal,
@@ -36,8 +34,6 @@ from ..core.scene import (
     tagged,
     units,
 )
-from ..lightmatch.light import clear_light
-from ..simulate.drop import clear_drop
 from . import layout, lengths, rectangle
 
 BAND = 0.3
@@ -246,7 +242,7 @@ def set_surface(scene, clip, names):
             store(scene, SURFACE_KEY, before)
             raise ValueError(f"{e}: the clicked scale needs the surface it was measured on") from e
         store(scene, SCALE_KEY, scale)
-    clear_drop(scene)
+    contract.clear(scene, contract.DROP)
     return orient(scene, clip)["surface"]
 
 
@@ -335,7 +331,7 @@ def rectangle_surface(scene, clip, clicks, size, preset=None):
         "known_rectangle": known,
     }
     metres = fit["metres_per_unit"]
-    clear_drop(scene)
+    contract.clear(scene, contract.DROP)
     store(scene, SURFACE_KEY, {"measured": measured})
     store(
         scene,
@@ -361,7 +357,7 @@ def set_scale(scene, clip, names, length):
         raise ValueError(reason)
     a, b = _points(scene, clip, names)
     factor, distance = plane.scale_factor(a, b, length)
-    clear_drop(scene)
+    contract.clear(scene, contract.DROP)
     store(
         scene,
         SCALE_KEY,
@@ -406,7 +402,7 @@ def clicked_scale(scene, clip, frame, pixels, length, preset=None, corners=()):
     if corners and (len(corners) != 2 or sheet is None):
         raise ValueError("the sheet check takes its 2 other corners and an A4 or letter preset")
     record = _clicked(scene, clip, frame, pixels, length, preset, corners)
-    clear_drop(scene)
+    contract.clear(scene, contract.DROP)
     store(scene, SCALE_KEY, record)
     return orient(scene, clip)["scale"]
 
@@ -572,22 +568,3 @@ def orient(scene, clip):
         store(scene, SURFACE_KEY, surface)
     layout.rebuild(scene, clip)
     return {"surface": surface, "scale": scale}
-
-
-def clear_setup(scene):
-    """Remove the surface, the scale, the parent, the layout, the light and
-    the drop, as a new solve makes them wrong."""
-    keys = (SURFACE_KEY, SCALE_KEY, FOUND_KEY, POINTS_KEY)
-    if not any(stored(scene, k) for k in keys) and not tagged(ORIGIN):
-        return
-    clear_drop(scene)
-    layout.clear_layout(scene)
-    clear_light(scene)
-    for obj in tagged(ORIGIN) + tagged(SURFACE):
-        data = obj.data
-        bpy.data.objects.remove(obj)
-        if data is not None and data.users == 0:
-            bpy.data.meshes.remove(data)
-    for key in keys:
-        store(scene, key, None)
-    scene.unit_settings.system = "METRIC"

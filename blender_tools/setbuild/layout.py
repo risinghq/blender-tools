@@ -18,14 +18,13 @@ import numpy as np
 from mathutils import Matrix
 from mathutils.geometry import convex_hull_2d
 
-from ..core import plane, rays
+from ..core import contract, plane, rays
 from ..core.lens_maps import clip_lens
 from ..core.scene import (
     COLLISION_KEY,
     FOUND_KEY,
     HOLDOUT,
     HOLDOUT_KEY,
-    LIGHT_KEY,
     PROXY,
     PROXY_KEY,
     SCALE_KEY,
@@ -44,8 +43,6 @@ from ..core.scene import (
     tag,
     tagged,
 )
-from ..lightmatch.light import apply_light
-from ..simulate.drop import clear_drop
 from . import footprint
 
 MARGIN = 0.05
@@ -219,9 +216,9 @@ def _holdout_object(scene, record, matrix, factor):
 
 
 def rebuild(scene, clip):
-    """Rebuild the surface plane, the wall proxies, the holdouts and the
-    fitted light from what their steps stored, and refresh the proxy set's
-    report."""
+    """Rebuild the surface plane, the wall proxies and the holdouts from
+    what their steps stored, refresh the proxy set's report, and bump the
+    set's revision so the light rebuilds on them."""
     _remove(PROXY)
     _remove(HOLDOUT)
     surface = stored(scene, SURFACE_KEY)
@@ -256,20 +253,8 @@ def rebuild(scene, clip):
         store(scene, PROXY_KEY, proxies)
     for record in stored(scene, HOLDOUT_KEY) or []:
         _holdout_object(scene, record, matrix, factor)
+    contract.set_changed(scene)
     bpy.context.view_layer.update()
-    if stored(scene, LIGHT_KEY):
-        apply_light(scene, clip)
-
-
-def clear_layout(scene):
-    """Remove the proxy set and the holdouts, records and objects."""
-    store(scene, PROXY_KEY, None)
-    store(scene, HOLDOUT_KEY, None)
-    _remove(PROXY)
-    _remove(HOLDOUT)
-    for mat in tagged(PROXY, bpy.data.materials) + tagged(HOLDOUT, bpy.data.materials):
-        if mat.users == 0:
-            bpy.data.materials.remove(mat)
 
 
 def _layout_refusal(scene, clip):
@@ -387,7 +372,7 @@ def set_proxies(
         records.append({"plane": number, "facing": row["facing"], "tracks": row["tracks"]})
     for number, names in enumerate(tracks, 1):
         records.append({"plane": None, "set": number, "facing": None, "tracks": names})
-    clear_drop(scene)
+    contract.clear(scene, contract.DROP)
     store(
         scene,
         PROXY_KEY,
@@ -408,7 +393,7 @@ def clear_proxies(scene, clip):
     reason = _layout_refusal(scene, clip)
     if reason:
         raise ValueError(reason)
-    clear_drop(scene)
+    contract.clear(scene, contract.DROP)
     store(scene, PROXY_KEY, None)
     rebuild(scene, clip)
     return proxy_report(scene)
@@ -537,7 +522,7 @@ def add_holdout(scene, clip, frame, pixels, shape="box", height=None, top=None, 
     name = name or _next_name(records)
     record = _holdout_record(scene, clip, frame, pixels, shape, height, top, name)
     records = [r for r in records if r["name"] != name] + [record]
-    clear_drop(scene)
+    contract.clear(scene, contract.DROP)
     store(scene, HOLDOUT_KEY, records)
     rebuild(scene, clip)
     return holdout_report(scene, name)
@@ -556,7 +541,7 @@ def remove_holdout(scene, clip, name):
     records = stored(scene, HOLDOUT_KEY) or []
     if name not in {r["name"] for r in records}:
         raise ValueError(f"no holdout named {name}")
-    clear_drop(scene)
+    contract.clear(scene, contract.DROP)
     store(scene, HOLDOUT_KEY, [r for r in records if r["name"] != name] or None)
     rebuild(scene, clip)
 

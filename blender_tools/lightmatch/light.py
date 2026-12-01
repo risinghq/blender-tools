@@ -15,10 +15,10 @@ environment is the plate projected onto the proxy set and the holdouts,
 seen from above the surface, with what no frame saw filled in smoothly
 from the seen directions, the nearer ones weighing more.
 
-The step stores its clicks and what it fitted in the solve's space, so
-apply_light() rebuilds the key light and the world whenever the surface
-or the scale changes. Without a fitted light the scene keeps one fixed
-sun and a grey world.
+The step stores its clicks and what it fitted in the solve's space, and
+the set's revision it was built on. A depsgraph handler rebuilds the key
+light and the world when the set step bumps that revision (core.contract).
+Without a fitted light the scene keeps one fixed sun and a grey world.
 """
 
 import tempfile
@@ -31,7 +31,7 @@ from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import convex_hull_2d
 
-from ..core import panorama, plane, rays
+from ..core import contract, lighting, panorama, plane, rays
 from ..core.footage import SCENE_LINEAR, plate_frames, to_srgb, write_panorama
 from ..core.lens import sample
 from ..core.lens_maps import clip_lens, read_image
@@ -40,6 +40,7 @@ from ..core.scene import (
     HOLDOUT,
     LIGHT,
     LIGHT_KEY,
+    LIGHT_SET_KEY,
     PROXY,
     SURFACE,
     SURFACE_KEY,
@@ -58,10 +59,6 @@ from ..core.scene import (
 from ..core.sheet import changed, write_png
 from . import shadows
 
-SUN_STRENGTH = 3.0
-SUN_ANGLE = 0.02
-AMBIENT = (0.55, 0.55, 0.55)
-AMBIENT_STRENGTH = 0.6
 SNAP_PX = 8.0
 ALBEDO = 0.8
 AMBIENT_SHARE = 0.3
@@ -76,9 +73,6 @@ CENTRE_HEIGHT = 0.1
 MAX_SUN_DEG = 60.0
 EDGE_PX = 2.0
 SUN_DISTANCE = 1.0
-NAME = "Key Light"
-WORLD = "Room"
-BLENDER_TYPES = {"sun": "SUN", "point": "POINT", "area": "AREA"}
 MODES = ("soft", "shadows")
 SOFT_KEY = 0.0
 SOFT_KEY_DEG = 40.0
@@ -111,30 +105,6 @@ def _turn(scene):
 
 def _cameras(scene, clip):
     return camera_matrices(solver_camera(scene, clip), clip)
-
-
-def sun_rotation(camera_matrices):
-    """3x3 rotation of the fixed sun a scene without a fitted light keeps:
-    it shines down and away from the cameras, so the shadows fall behind
-    the cubes where the camera sees them."""
-    forward = np.mean([-np.asarray(m)[:3, 2] for m in camera_matrices], axis=0)
-    right = np.mean([np.asarray(m)[:3, 0] for m in camera_matrices], axis=0)
-    flat = np.array([forward[0], forward[1], 0.0])
-    side = np.array([right[0], right[1], 0.0])
-    flat /= max(np.linalg.norm(flat), 1e-9)
-    side /= max(np.linalg.norm(side), 1e-9)
-    shine = 0.6 * flat + 0.35 * side + np.array([0.0, 0.0, -1.0])
-    return _facing(-shine / np.linalg.norm(shine))
-
-
-def _facing(z):
-    """A rotation whose local +Z is z, so a light's -Z shines along -z."""
-    z = np.asarray(z, float) / np.linalg.norm(z)
-    x = np.cross([0.0, 0.0, 1.0], z)
-    if np.linalg.norm(x) < 1e-6:
-        x = np.array([1.0, 0.0, 0.0])
-    x /= np.linalg.norm(x)
-    return np.c_[x, np.cross(z, x), z]
 
 
 def _tree(objects):
@@ -305,10 +275,10 @@ def _default_strength(light):
     """A strength that lights the shadows' middle as brightly as the fixed
     sun lights the surface."""
     if light["kind"] == "sun":
-        return SUN_STRENGTH
+        return lighting.SUN_STRENGTH
     distance = float(np.linalg.norm(light["position"] - light["centre"]))
     reach = 4 * np.pi if light["kind"] == "point" else np.pi
-    return SUN_STRENGTH * reach * distance**2
+    return lighting.SUN_STRENGTH * reach * distance**2
 
 
 def _scene_light(scene, record):
@@ -320,7 +290,7 @@ def _scene_light(scene, record):
     m = np.eye(4)
     if kind == "sun":
         direction = _turn(scene) @ np.asarray(fitted["direction"], float)
-        m[:3, :3] = _facing(direction)
+        m[:3, :3] = lighting.facing(direction)
         centre = _to_scene(scene, [p["shadow"] for p in record["pairs"]]).mean(axis=0)
         m[:3, 3] = centre + direction * SUN_DISTANCE * factor
         size = fitted["angle"]
@@ -329,7 +299,7 @@ def _scene_light(scene, record):
         m[:3, 3] = position
         if kind == "area":
             aim = _to_scene(scene, [fitted["aim"]])[0]
-            m[:3, :3] = _facing(position - aim)
+            m[:3, :3] = lighting.facing(position - aim)
         size = fitted["diameter_solve"] * factor
     return {
         "kind": kind,
@@ -338,49 +308,6 @@ def _scene_light(scene, record):
         "colour": fitted["colour"],
         "strength": fitted["strength_solve"] * _power_scale(kind, factor),
     }
-
-
-def _default_light(scene, clip):
-    m = np.eye(4)
-    m[:3, :3] = sun_rotation(list(_cameras(scene, clip).values()))
-    m[2, 3] = 10.0
-    return {
-        "kind": "sun",
-        "matrix": m,
-        "size": SUN_ANGLE,
-        "colour": [1.0, 1.0, 1.0],
-        "strength": SUN_STRENGTH,
-    }
-
-
-def _key(scene, light):
-    """The key light object, made or changed to light."""
-    kind = BLENDER_TYPES[light["kind"]]
-    found = tagged(LIGHT)
-    obj = found[0] if found else None
-    if obj is None or obj.data.type != kind:
-        data = tag(bpy.data.lights.new(NAME, kind), LIGHT)
-        if obj is None:
-            obj = tag(bpy.data.objects.new(NAME, data), LIGHT)
-            scene.collection.objects.link(obj)
-        else:
-            old = obj.data
-            obj.data = data
-            if old.users == 0:
-                bpy.data.lights.remove(old)
-    data = obj.data
-    data.color = light["colour"]
-    data.energy = light["strength"]
-    if kind == "SUN":
-        data.angle = light["size"]
-    elif kind == "POINT":
-        data.shadow_soft_size = light["size"] / 2
-    else:
-        data.shape = "DISK"
-        data.size = light["size"]
-    obj.matrix_world = Matrix(light["matrix"].tolist())
-    obj.hide_render = False
-    return obj
 
 
 def _no_key(scene):
@@ -414,20 +341,11 @@ def _world(scene, tint, image=None, turn=None, fill=None):
     turn, a 3x3 rotation, turns the scene's directions to the image's. With
     fill, the directions the image's alpha marks unseen take fill instead
     of tint."""
-    world = scene.world
-    if world is None or world.get("tracksolve_role") != LIGHT:
-        world = tag(bpy.data.worlds.new(WORLD), LIGHT)
-        scene.world = world
-    nodes, links = world.node_tree.nodes, world.node_tree.links
-    nodes.clear()
-    out = nodes.new("ShaderNodeOutputWorld")
-    background = nodes.new("ShaderNodeBackground")
-    background.inputs["Strength"].default_value = 1.0
-    links.new(background.outputs["Background"], out.inputs["Surface"])
     colour = (*tint, 1.0)
+    world, background, out = lighting.room(scene, colour)
     if image is None:
-        background.inputs["Color"].default_value = colour
         return world
+    nodes, links = world.node_tree.nodes, world.node_tree.links
     coordinates = nodes.new("ShaderNodeTexCoord")
     mapping = nodes.new("ShaderNodeMapping")
     mapping.vector_type = "POINT"
@@ -495,15 +413,6 @@ def _seen_mask(nodes, links, vector, image):
     return texture.outputs["Alpha"]
 
 
-def _catchers_seen(world_is_image):
-    """Under the environment, rays from CG pass through the surface and the
-    proxies to the plate projected onto them, so CG takes the real
-    surface's colour, not the catchers' grey. They still catch shadows."""
-    for obj in tagged(SURFACE) + tagged(PROXY):
-        for ray in ("visible_diffuse", "visible_glossy", "visible_transmission"):
-            setattr(obj, ray, not world_is_image)
-
-
 def _world_turn(scene, record):
     baked = np.asarray(record["environment"]["turn"], float)
     return baked @ _turn(scene).T
@@ -533,7 +442,7 @@ def _soft_key(scene, record, colour=None, strength=None):
     soft = record.get("soft") or {}
     direction = _key_direction(scene, record)
     m = np.eye(4)
-    m[:3, :3] = _facing(direction)
+    m[:3, :3] = lighting.facing(direction)
     m[:3, 3] = _environment_centre(scene) + direction * SUN_DISTANCE * scale_factor(scene)
     return {
         "kind": "sun",
@@ -547,7 +456,7 @@ def _soft_key(scene, record, colour=None, strength=None):
 def _soft_light(scene, record, image):
     soft = record["soft"]
     if soft["key"] > 0:
-        _key(scene, _soft_key(scene, record))
+        lighting.key(scene, _soft_key(scene, record))
     else:
         _no_key(scene)
     _world(scene, soft["seen"], image, _world_turn(scene, record), soft["fill"])
@@ -555,33 +464,47 @@ def _soft_light(scene, record, image):
 
 def apply_light(scene, clip):
     """Make the key light and the world from what the light step stored,
-    or the fixed sun and the grey world without it."""
+    or the fixed sun and the grey world without it, on the set as it is."""
+    scene[LIGHT_SET_KEY] = contract.set_revision(scene)
     record = stored(scene, LIGHT_KEY) or {}
     image = _environment_image(scene, record)
-    _catchers_seen(image is not None)
+    lighting.catchers_seen(image is not None)
     if light_mode(record) == "soft" and record.get("soft") and image is not None:
         _soft_light(scene, record, image)
         return
     fitted = record.get("fitted")
-    light = _scene_light(scene, record) if fitted else _default_light(scene, clip)
-    _key(scene, light)
+    light = _scene_light(scene, record) if fitted else lighting.fixed_sun(scene, clip)
+    lighting.key(scene, light)
     if fitted and "world" in fitted:
         tint = fitted["world"]
     elif image is not None:
         tint = (1.0, 1.0, 1.0)
     else:
-        tint = tuple(v * AMBIENT_STRENGTH for v in AMBIENT)
+        tint = lighting.GREY
     _world(scene, tint, image, _world_turn(scene, record) if image is not None else None)
 
 
-def clear_light(scene):
-    """Remove what the light step stored and made."""
-    store(scene, LIGHT_KEY, None)
-    for obj in tagged(LIGHT):
-        bpy.data.objects.remove(obj)
-    for blocks in (bpy.data.lights, bpy.data.worlds, bpy.data.images):
-        for block in tagged(LIGHT, blocks):
-            blocks.remove(block)
+def follow(scene):
+    """Rebuild a stored light on a set rebuilt since it was made."""
+    if stored(scene, LIGHT_KEY) is None or scene.active_clip is None:
+        return
+    if scene.get(LIGHT_SET_KEY) != contract.set_revision(scene):
+        apply_light(scene, scene.active_clip)
+
+
+@bpy.app.handlers.persistent
+def _follow(scene, _depsgraph):
+    follow(scene)
+
+
+def register_follow():
+    if _follow not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(_follow)
+
+
+def unregister_follow():
+    if _follow in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_follow)
 
 
 def _frame_file(clip, files, frame):
@@ -791,7 +714,7 @@ def _calibrate(scene, clip, record):
     try:
         for obj in dropped:
             obj.hide_render = True
-        key = _key(scene, unit)
+        key = lighting.key(scene, unit)
         key.hide_render = True
         other = _other_light(scene, points, plate["render_frame"], path)
         left = _left_for_the_step(target, other)
@@ -812,7 +735,7 @@ def _calibrate(scene, clip, record):
         scaled = (1 - share) * left / lit
         strength = float(scaled.max())
         tint = share * left / ambient if share > 0 else np.zeros(3)
-        _key(
+        lighting.key(
             scene,
             {
                 **light,
@@ -904,7 +827,7 @@ def _calibrate_soft(scene, clip, record, soft):
             raise ValueError("the environment does not reach the reference region")
         lit = np.zeros(3)
         if share > 0:
-            _key(scene, _soft_key(scene, record, [1.0, 1.0, 1.0], 1.0))
+            lighting.key(scene, _soft_key(scene, record, [1.0, 1.0, 1.0], 1.0))
             _world(scene, black)
             lit = _card_render(scene, points, plate["render_frame"], path) - other
             if (lit <= 1e-6).any():
@@ -1391,7 +1314,7 @@ def light_report(scene, clip):
                 "colour": _rounded(light["colour"]),
                 "strength": round(float(light["strength"]), 6),
                 "strength_unit": "W/m2" if light["kind"] == "sun" else "W",
-                "world": _rounded(fitted.get("world", [v * AMBIENT_STRENGTH for v in AMBIENT])),
+                "world": _rounded(fitted.get("world", lighting.GREY)),
             }
         )
         centre = _to_scene(scene, [p["shadow"] for p in record["pairs"]]).mean(axis=0)

@@ -5,9 +5,9 @@ from pathlib import Path
 
 import bpy
 
-from ..core.scene import RENDER, tag, tagged
+from ..core import lighting
+from ..core.scene import LIGHT_KEY, RENDER, stored, tag, tagged
 from ..core.sheet import changed, render_sheet, write_video
-from ..lightmatch.light import apply_light
 from . import render_frames as frame_files
 from .grain_nodes import add_grain, plate_grain
 from .plate_shutter import apply_shutter
@@ -154,7 +154,9 @@ def setup_render(scene, clip):
     scene.view_settings.look = "None"
     _passes(scene)
     _output(scene)
-    apply_light(scene, clip)
+    # A stored light belongs to the light step, which keeps it on the set.
+    if stored(scene, LIGHT_KEY) is None:
+        lighting.fixed_light(scene, clip)
     apply_shutter(scene, clip)
     _compositor(scene, clip, plate_grain(scene, clip))
 

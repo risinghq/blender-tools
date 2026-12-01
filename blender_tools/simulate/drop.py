@@ -10,12 +10,12 @@ import bpy
 import numpy as np
 from mathutils import Matrix
 
+from ..core import contract
 from ..core.lens_maps import clip_lens
 from ..core.scene import (
     COLLISION_KEY,
     DROP_KEY,
     DROPPED,
-    DROPPED_BEFORE,
     HOLDOUT,
     METRES,
     PROXY,
@@ -86,29 +86,6 @@ def _check(count, size, height, tilt, spin, scale):
         raise ValueError("the spin range is from 0 to 360 degrees")
     if len(scale) != 2 or not 0 < scale[0] <= scale[1]:
         raise ValueError("the scale range is a low and a high factor, above 0, low first")
-
-
-def _free_bake(scene):
-    world = scene.rigidbody_world
-    if world is None:
-        return
-    with bpy.context.temp_override(scene=scene, point_cache=world.point_cache):
-        bpy.ops.ptcache.free_bake()
-
-
-def clear_drop(scene):
-    """Remove the dropped objects, their meshes, materials and bake, and
-    nothing else. Bodies a file got when the role was DROPPED_BEFORE go too,
-    with the collection they were dropped into."""
-    blocks = (bpy.data.objects, bpy.data.meshes, bpy.data.materials)
-    found = [b for kind in blocks for role in (DROPPED, DROPPED_BEFORE) for b in tagged(role, kind)]
-    found += tagged(DROPPED_BEFORE, bpy.data.collections)
-    if not found and not stored(scene, DROP_KEY):
-        return
-    _free_bake(scene)
-    bpy.data.batch_remove(found)
-    store(scene, DROP_KEY, None)
-    scene.frame_set(scene.frame_start)
 
 
 def _rigid_world(scene):
@@ -461,7 +438,7 @@ def drop_objects(
         for prototype in prototypes:
             bpy.data.meshes.remove(prototype.mesh)
         raise
-    clear_drop(scene)
+    contract.clear(scene, contract.DROP)
     world = _rigid_world(scene)
     sizes = [float(np.ptp(p.corners, axis=0).max()) * scale[0] for p in prototypes]
     for obj, shape in colliders():

@@ -43,6 +43,7 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     assert results.pop("light_after_bake") is None
     # Set Scale, in set_from_footage, rebuilds the light light_match made.
     assert results.pop("light_rebuilt") < 1e-5
+    assert results.pop("preset_albedo") == pytest.approx(0.18)
     assert not list(tmp_path.glob("*environment*"))
     assert results == dict.fromkeys(results, ["FINISHED"])
     report = printed(output, "EXTREPORT ")
@@ -50,7 +51,9 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     assert report["verdict"] == "good", report["reasons"]
     steps = printed(output, "EXTSTEPS ")
     assert steps["surface"]["units"] == steps["drop"]["units"] == "metres"
+    # The Dice preset sets the size; the count set after it wins.
     assert steps["drop"]["count"] == len(steps["drop"]["cubes"]) == 3
+    assert steps["drop"]["size"] == pytest.approx(0.016)
     kept, wall = steps["proxies"]["planes"]
     assert kept["facing"] == wall["facing"] == "wall", steps["proxies"]["planes"]
     assert sorted(wall["tracks"]) == outlined and len(outlined) >= 6, (wall, outlined)

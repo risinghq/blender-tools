@@ -85,6 +85,9 @@ the render for the closest match. The command refuses when they alone make the
 card as bright as the plate. The command renders the card once more under all
 the light and reports the difference from the plate.
 
+`--preset white-paper` sets the albedo to 0.8, and `--preset grey-card` to 0.18,
+a photographic grey card. The Light tab lists them in its header.
+
 ## Environment
 
 `--environment` projects 12 frames spread over the clip onto the surface, the

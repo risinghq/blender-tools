@@ -3,6 +3,7 @@ import bpy
 from .core import panel
 from .core.scene import DROP_KEY, stored
 from .simulate.drop import drop_objects, drop_refusal
+from .simulate.presets import DROP
 from .simulate.summary import drop_lines
 
 
@@ -108,11 +109,26 @@ class DROP_settings(bpy.types.PropertyGroup):
     )
 
 
+class DROP_OT_preset(panel.PresetOperator, bpy.types.Operator):
+    """Set the drop's settings to a preset"""
+
+    bl_idname = "drop.preset"
+    bl_label = "Drop Preset"
+    settings = "tracksolve_drop"
+    presets = DROP
+    prefix = "drop_"
+
+    name: bpy.props.EnumProperty(name="Preset", items=panel.preset_items(DROP))
+
+
 class DROP_PT_drop(bpy.types.Panel):
     bl_space_type = "CLIP_EDITOR"
     bl_region_type = "TOOLS"
     bl_category = "Drop"
     bl_label = "Drop Bodies"
+
+    def draw_header_preset(self, context):
+        self.layout.operator_menu_enum(DROP_OT_preset.bl_idname, "name", text="", icon="PRESET")
 
     def draw(self, context):
         layout = self.layout
@@ -146,7 +162,7 @@ class DROP_PT_drop(bpy.types.Panel):
             panel.result(layout, context, drop_lines(drop))
 
 
-classes = (DROP_settings, TRACKSOLVE_OT_drop_cubes, DROP_PT_drop)
+classes = (DROP_settings, TRACKSOLVE_OT_drop_cubes, DROP_OT_preset, DROP_PT_drop)
 
 
 def register():

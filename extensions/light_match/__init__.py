@@ -21,6 +21,7 @@ from .lightmatch.light import (
     set_reference,
     unregister_follow,
 )
+from .lightmatch.references import REFERENCES
 from .lightmatch.summary import light_lines
 
 
@@ -362,11 +363,28 @@ class LIGHTMATCH_settings(bpy.types.PropertyGroup):
     )
 
 
+class LIGHTMATCH_OT_preset(panel.PresetOperator, bpy.types.Operator):
+    """Set the albedo to a reference surface's"""
+
+    bl_idname = "lightmatch.preset"
+    bl_label = "Reference Surface"
+    settings = "tracksolve_light"
+    presets = REFERENCES
+    prefix = "light_"
+
+    name: bpy.props.EnumProperty(name="Surface", items=panel.preset_items(REFERENCES))
+
+
 class LIGHTMATCH_PT_light(bpy.types.Panel):
     bl_space_type = "CLIP_EDITOR"
     bl_region_type = "TOOLS"
     bl_category = "Light"
     bl_label = "Light Match"
+
+    def draw_header_preset(self, context):
+        self.layout.operator_menu_enum(
+            LIGHTMATCH_OT_preset.bl_idname, "name", text="", icon="PRESET"
+        )
 
     def draw(self, context):
         layout = self.layout
@@ -412,6 +430,7 @@ classes = (
     TRACKSOLVE_OT_set_light_mode,
     TRACKSOLVE_OT_bake_environment,
     TRACKSOLVE_OT_clear_light,
+    LIGHTMATCH_OT_preset,
     LIGHTMATCH_PT_light,
 )
 

@@ -18,5 +18,8 @@ dropped bodies stop it.
 - The domain reaches `--around` past the emitter's path and `--above` over it,
   in metres. `--voxel` is the cell size: 0.01 m is the default, and 0.02 m bakes
   about eight times faster to try a setup.
+- `--preset draft` sets a voxel of 0.02 and no noise pass, and `--preset final`
+  a voxel of 0.01 with it. The flags given with it win. The Smoke tab lists the
+  same presets in its header.
 - The bake goes to `clip-smoke/` beside the `.blend`. The report warns when the
   smoke leaves the domain's top where the camera sees it: raise `--above`.

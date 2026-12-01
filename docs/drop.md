@@ -17,5 +17,14 @@ the `.blend` itself, turned up to `--tilt` and `--spin` degrees and scaled in
 `--scale MIN,MAX`. A new drop replaces the last one. Without a scale it warns
 that gravity and sizes are not physical.
 
+`--preset NAME` starts from a named set of values, and the flags given with it
+win. The Drop tab lists the same presets in its header.
+
+| Preset    | Sets                                                   |
+| --------- | ------------------------------------------------------ |
+| `dice`    | 5 cubes of 0.016, the common 16 mm die                 |
+| `upright` | tilt 0, spin 360, scale 1,1: upright, turned about up  |
+| `scatter` | tilt 180, spin 360, scale 0.8,1.25: any angle and size |
+
 `bin/preview` renders `clip-preview.mp4` at half resolution with 16 samples, and
 `clip-preview.png`, a contact sheet of nine frames of the composite.

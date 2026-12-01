@@ -1,51 +1,21 @@
-import textwrap
-
 import bpy
 
+from .core import panel
 from .core.scene import SMOKE_KEY, stored
+from .simulate.presets import SMOKE
 from .simulate.smoke import DEFAULTS, KINDS, add_smoke, clear_smoke, smoke_refusal
 from .simulate.summary import smoke_lines
 
 
-def _clip(context):
-    return getattr(context.space_data, "clip", None)
-
-
 def _refusal(context):
-    clip = _clip(context)
-    if clip is None:
-        return "Open a clip in this editor"
-    if not clip.tracking.objects.active.reconstruction.is_valid:
-        return "Track and solve the clip first, in the Track tab"
-    return smoke_refusal(context.scene, clip)
-
-
-def _allowed(cls, reason):
-    if reason:
-        cls.poll_message_set(reason)
-        return False
-    return True
-
-
-def _run(operator, context, step):
-    """Run step and report its lines, or its refusal as an error."""
-    context.window.cursor_set("WAIT")
-    try:
-        lines = step()
-    except (RuntimeError, ValueError) as e:
-        operator.report({"ERROR"}, str(e))
-        return {"CANCELLED"}
-    finally:
-        context.window.cursor_set("DEFAULT")
-    operator.report({"WARNING" if lines[-1].startswith("Warning") else "INFO"}, "; ".join(lines))
-    return {"FINISHED"}
+    return panel.solved_refusal(context) or smoke_refusal(context.scene, panel.clip(context))
 
 
 def _bake(context, at=None, source=None):
     s = context.scene.tracksolve_smoke
     report = add_smoke(
         context.scene,
-        _clip(context),
+        panel.clip(context),
         at,
         source,
         s.kind,
@@ -78,7 +48,7 @@ class SMOKE_OT_click_emitter(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return _allowed(cls, _refusal(context))
+        return panel.allowed(cls, _refusal(context))
 
     def invoke(self, context, event):
         self.area = context.area
@@ -115,7 +85,7 @@ class SMOKE_OT_click_emitter(bpy.types.Operator):
         return self._end(self.execute(context))
 
     def execute(self, context):
-        return _run(self, context, lambda: _bake(context, at=(self.frame, tuple(self.point))))
+        return panel.run(self, context, lambda: _bake(context, at=(self.frame, tuple(self.point))))
 
 
 class SMOKE_OT_from_object(bpy.types.Operator):
@@ -130,11 +100,11 @@ class SMOKE_OT_from_object(bpy.types.Operator):
         reason = _refusal(context)
         if reason is None and not context.scene.tracksolve_smoke.source:
             reason = "Choose the object to emit from"
-        return _allowed(cls, reason)
+        return panel.allowed(cls, reason)
 
     def execute(self, context):
         source = context.scene.tracksolve_smoke.source
-        return _run(self, context, lambda: _bake(context, source=source))
+        return panel.run(self, context, lambda: _bake(context, source=source))
 
 
 class SMOKE_OT_clear(bpy.types.Operator):
@@ -146,7 +116,7 @@ class SMOKE_OT_clear(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return _allowed(cls, None if stored(context.scene, SMOKE_KEY) else "There is no smoke")
+        return panel.allowed(cls, None if stored(context.scene, SMOKE_KEY) else "There is no smoke")
 
     def execute(self, context):
         clear_smoke(context.scene)
@@ -200,18 +170,15 @@ class SMOKE_settings(bpy.types.PropertyGroup):
     )
 
 
-def _width(context):
-    pixels_per_char = 7 * context.preferences.system.ui_scale
-    return max(20, int(context.region.width / pixels_per_char) - 4)
+class SMOKE_OT_preset(panel.PresetOperator, bpy.types.Operator):
+    """Set the smoke's settings to a preset"""
 
+    bl_idname = "smoke.preset"
+    bl_label = "Smoke Preset"
+    settings = "tracksolve_smoke"
+    presets = SMOKE
 
-def _result(layout, context, lines):
-    box = layout.box()
-    for line in lines:
-        col = box.column(align=True)
-        col.scale_y = 0.7
-        for i, part in enumerate(textwrap.wrap(line, _width(context))):
-            col.label(text=part, icon="DOT" if i == 0 else "BLANK1")
+    name: bpy.props.EnumProperty(name="Preset", items=panel.preset_items(SMOKE))
 
 
 class SMOKE_PT_smoke(bpy.types.Panel):
@@ -219,6 +186,9 @@ class SMOKE_PT_smoke(bpy.types.Panel):
     bl_region_type = "TOOLS"
     bl_category = "Smoke"
     bl_label = "Smoke"
+
+    def draw_header_preset(self, context):
+        self.layout.operator_menu_enum(SMOKE_OT_preset.bl_idname, "name", text="", icon="PRESET")
 
     def draw(self, context):
         layout = self.layout
@@ -239,7 +209,7 @@ class SMOKE_PT_smoke(bpy.types.Panel):
         layout.operator(SMOKE_OT_clear.bl_idname, icon="TRASH")
         report = stored(context.scene, SMOKE_KEY)
         if report:
-            _result(layout, context, smoke_lines(report))
+            panel.result(layout, context, smoke_lines(report))
 
 
 classes = (
@@ -247,6 +217,7 @@ classes = (
     SMOKE_OT_click_emitter,
     SMOKE_OT_from_object,
     SMOKE_OT_clear,
+    SMOKE_OT_preset,
     SMOKE_PT_smoke,
 )
 

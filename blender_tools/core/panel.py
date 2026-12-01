@@ -1,6 +1,6 @@
 """What every extension's Movie Clip Editor panel shares: the open clip, poll
-refusals, running a step from an operator, result rows and boxes, and the
-clicked corners drawn over the footage."""
+refusals, running a step from an operator, presets, result rows and boxes, and
+the clicked corners drawn over the footage."""
 
 import textwrap
 
@@ -48,6 +48,29 @@ def run(operator, context, step):
         context.window.cursor_set("DEFAULT")
     operator.report({"WARNING" if lines[-1].startswith("Warning") else "INFO"}, "; ".join(lines))
     return {"FINISHED"}
+
+
+def preset_items(presets):
+    return [(key, label, text) for key, (label, text, _) in presets.items()]
+
+
+class PresetOperator:
+    """Set the scene's settings group named by `settings` to one of `presets`.
+    A preset's keys are the shell flags; `prefix` turns them into property
+    names. A subclass adds the `name` enum of preset_items(presets)."""
+
+    bl_options = {"REGISTER", "UNDO"}
+    settings = ""
+    presets = {}
+    prefix = ""
+
+    def execute(self, context):
+        group = getattr(context.scene, self.settings)
+        label, _, values = self.presets[self.name]
+        for key, value in values.items():
+            setattr(group, self.prefix + key, value)
+        self.report({"INFO"}, f"{label} preset set")
+        return {"FINISHED"}
 
 
 def unit_label(scene):

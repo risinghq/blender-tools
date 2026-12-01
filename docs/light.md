@@ -105,8 +105,8 @@ the brightest part, where a soft key comes from.
 
 ## In Blender
 
-The Auto Track panel's Light section does the same. Its first row picks the
-mode, Soft or Shadow Pairs.
+The Movie Clip Editor's Light tab does the same. Its first row picks the mode,
+Soft or Shadow Pairs.
 
 In Soft mode, Bake Environment comes first. Soft Key sets the soft key's share,
 and the button beside it lights the scene in soft mode with that share. Click

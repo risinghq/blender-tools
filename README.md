@@ -56,6 +56,17 @@ the repository to Blender once, as `blender-tools`, and then installs each
 extension that is missing or at another version. `--user DIR` installs into a
 separate Blender user folder.
 
+Each extension is a tab in the Movie Clip Editor's toolbar:
+
+| Extension          | Tab    | What it does                                             |
+| ------------------ | ------ | -------------------------------------------------------- |
+| Auto Track         | Track  | Tracks and solves the clip's camera and grades the solve |
+| Set from Footage   | Set    | Sets the surface, the scale, the walls and the holdouts  |
+| Light Match        | Light  | Lights the scene from the footage or its shadows         |
+| Drop Bodies        | Drop   | Drops cubes or objects onto the set as rigid bodies      |
+| Planar Insert      | Planar | Pins an image to a flat thing and tracks it              |
+| Smoke over Footage | Smoke  | Bakes smoke or fire on the set                           |
+
 ## Turn footage into a plate
 
 ```sh
@@ -253,9 +264,9 @@ as it was. Each command's `--help` lists its options.
 
 ## Lay out the room and drop objects in Blender
 
-After Track and Solve, the Auto Track panel has more sections. A button that
-cannot run is greyed out, and its tooltip says why. Each section shows its last
-result.
+After Track and Solve, the Set tab lays out the room and the Drop tab drops
+objects into it. Each tab is its own extension. A button that cannot run is
+greyed out, and its tooltip says why. Each section shows its last result.
 
 - Surface: Find Surface lists the ranked planes and selects the default one's
   tracks; a plane's button selects its tracks. Set Surface needs 3 or more
@@ -271,13 +282,13 @@ result.
   click on the surface's edge and one on the floor straight below. Add Holdout
   takes clicks on the object's footprint, then, unless a height is typed, one on
   its top edge on another frame.
-- Drop: choose Cubes, an Object or a Collection, from this file or another, and
-  press Drop. This also sets the scene up to render. Render the animation to get
-  the footage with the objects and their shadows.
+- Drop tab: choose Cubes, an Object or a Collection, from this file or another,
+  and press Drop. This also sets the scene up to render. Render the animation to
+  get the footage with the objects and their shadows.
 
 ## Light the CG like the room
 
-`bin/light` and the panel's Light section light the CG as the room was lit.
+`bin/light` and the Light tab light the CG as the room was lit.
 [docs/light.md](docs/light.md) says how.
 
 ## Add smoke or fire
@@ -307,8 +318,8 @@ bin/render out/clip.blend --frames 1 48
 
 `bin/planar out/clip.blend --frame 30 --corners X,Y X,Y X,Y X,Y --image PATH`
 pins a still, a video or a sequence to four corners of a flat thing on one
-frame, and tracks it over the clip. The Auto Track panel's Planar section does
-the same. [docs/planar.md](docs/planar.md) says how.
+frame, and tracks it over the clip. The Planar tab does the same.
+[docs/planar.md](docs/planar.md) says how.
 
 ## Test
 

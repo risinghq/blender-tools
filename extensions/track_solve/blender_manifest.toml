@@ -2,7 +2,7 @@ schema_version = "1.0.0"
 
 id = "track_solve"
 name = "Auto Track"
-tagline = "Solve a clip's camera, set its surface and drop cubes on it"
+tagline = "Track and solve a clip's camera and report how good the solve is"
 maintainer = "blender-tools contributors"
 type = "add-on"
 tags = ["Tracking", "Camera"]

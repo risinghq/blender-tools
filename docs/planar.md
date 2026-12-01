@@ -54,7 +54,7 @@ as it was.
 
 ## In Blender
 
-The Auto Track panel's Planar section does the same. Press Pick Corners and
-click the four corners on the frame shown, then press Planar Track. The plane
-track is in its own tracking object: choose it in the Objects list of the
-sidebar's Track tab to see the image in the editor.
+The Movie Clip Editor's Planar tab does the same. Press Pick Corners and click
+the four corners on the frame shown, then press Planar Track. The plane track is
+in its own tracking object: choose it in the Objects list of the sidebar's Track
+tab to see the image in the editor.

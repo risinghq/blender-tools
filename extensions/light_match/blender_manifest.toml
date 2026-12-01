@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "light_match"
+name = "Light Match"
+tagline = "Light a solved clip's scene from its shadows or its footage"
+maintainer = "blender-tools contributors"
+type = "add-on"
+tags = ["Lighting", "Tracking"]
+
+blender_version_min = "5.3.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+[build]
+paths_exclude_pattern = ["__pycache__/"]

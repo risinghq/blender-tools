@@ -15,6 +15,7 @@ from ..core import plane
 from ..core.lens_maps import clip_lens
 from ..core.scene import (
     FOUND_KEY,
+    METRES,
     ORIGIN,
     POINTS_KEY,
     SCALE_KEY,
@@ -33,20 +34,15 @@ from ..core.scene import (
     surface_axes,
     tag,
     tagged,
+    units,
 )
 from ..lightmatch.light import clear_light
 from ..simulate.drop import clear_drop
 from . import layout, lengths, rectangle
 
-METRES = "metres"
-SOLVE_UNITS = "solve units"
 BAND = 0.3
 CUT_POINTS = 3
 CUT_SHARE = 0.05
-
-
-def units(scene):
-    return METRES if stored(scene, SCALE_KEY) else SOLVE_UNITS
 
 
 def select_tracks(clip, names):

@@ -31,6 +31,8 @@ RENDER = "render"
 LIGHT = "light"
 SMOKE_DOMAIN = "smoke domain"
 SMOKE_EMITTER = "smoke emitter"
+METRES = "metres"
+SOLVE_UNITS = "solve units"
 
 
 def load_clip(path):
@@ -154,6 +156,11 @@ def camera_matrices(cam, clip):
     own = np.array(cam.matrix_parent_inverse) @ np.array(cam.matrix_basis)
     parent = np.array(cam.parent.matrix_world) if cam.parent else np.eye(4)
     return {f: parent @ own @ m for f, m in reconstructed_cameras(clip).items()}
+
+
+def units(scene):
+    """METRES once the scale is set, else SOLVE_UNITS."""
+    return METRES if stored(scene, SCALE_KEY) else SOLVE_UNITS
 
 
 def scale_factor(scene):

@@ -33,8 +33,9 @@ GROUND_QUAD = (160, 270, 480, 270, 520, 340, 120, 340)
 WALL_QUAD = ((398, 305), (500, 306), (502, 350), (398, 348))
 
 clip_path, blend_path = sys.argv[sys.argv.index("--") + 1 :][:2]
-addon = "bl_ext.blender_tools.track_solve"
-assert addon in bpy.context.preferences.addons, "the extension is not enabled"
+for addon in ("track_solve", "set_from_footage", "light_match", "drop", "planar_insert"):
+    enabled = f"bl_ext.blender_tools.{addon}" in bpy.context.preferences.addons
+    assert enabled, f"{addon} is not enabled"
 
 clip = bpy.data.movieclips.load(clip_path)
 window = bpy.context.window_manager.windows[0]
@@ -129,7 +130,7 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     results["clear_light"] = sorted(bpy.ops.tracksolve.clear_light())
     results["light_after_clear"] = scene.get("tracksolve_light")
     bpy.ops.wm.save_as_mainfile(filepath=blend_path)
-    scene.tracksolve.light_mode = "shadows"
+    scene.tracksolve_light.light_mode = "shadows"
     try:
         results["bake_in_shadows_mode"] = sorted(bpy.ops.tracksolve.bake_environment())
     except RuntimeError as e:
@@ -138,10 +139,10 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     results["click_shadow_pair"] = sorted(
         bpy.ops.tracksolve.click_shadow_pair(frame=frame, points=pair)
     )
-    scene.tracksolve.drop_count = 3
+    scene.tracksolve_drop.drop_count = 3
     results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())
-    scene.tracksolve.planar_corners = GROUND_QUAD
-    scene.tracksolve.planar_frame = 1
+    scene.tracksolve_planar.planar_corners = GROUND_QUAD
+    scene.tracksolve_planar.planar_frame = 1
     results["planar_track"] = sorted(bpy.ops.tracksolve.planar_track())
 print("EXTRESULT", json.dumps(results))
 print("EXTREPORT " + scene["tracksolve_report"])

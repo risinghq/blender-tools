@@ -21,8 +21,8 @@ from ..core.lens_maps import clip_lens
 from ..core.scene import (
     DROPPED,
     HOLDOUT,
+    METRES,
     PROXY,
-    SCALE_KEY,
     SMOKE_DOMAIN,
     SMOKE_EMITTER,
     SMOKE_KEY,
@@ -31,9 +31,9 @@ from ..core.scene import (
     scene_matrix,
     solver_camera,
     store,
-    stored,
     tag,
     tagged,
+    units,
 )
 from ..platecomp.render import setup_render
 from . import placement
@@ -384,7 +384,7 @@ def add_smoke(
     scene.cycles.volume_bounces = scene.cycles.max_bounces
     plume = _plume(scene, domain, low, high)
     shown = _top_in_view(scene, clip, emitter_low, emitter_high, high)
-    metric = stored(scene, SCALE_KEY) is not None
+    metric = units(scene) == METRES
     warnings = [] if metric else [NOT_PHYSICAL]
     if plume is None:
         warnings.append("the domain holds no smoke on the last frame")
@@ -394,7 +394,7 @@ def add_smoke(
             "domain's height above the emitter"
         )
     report = {
-        "units": "metres" if metric else "solve units",
+        "units": units(scene),
         "warning": "; ".join(warnings) or None,
         "kind": kind,
         "emitter": {

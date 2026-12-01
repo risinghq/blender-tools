@@ -27,9 +27,8 @@ from ..core.lens_maps import clip_lens
 from ..core.lines import frame_ranges
 from ..core.options import PLANAR_DEFAULTS, PLANAR_SCALED, resolve
 from ..core.plane import fit_surface
-from ..core.scene import camera_matrices, solver_camera, tag, tagged
+from ..core.scene import camera_matrices, solver_camera, tag, tagged, units
 from ..core.tracks import clear_of, live_at
-from ..setbuild.surface import units
 from . import quad as quads
 from . import quad3d
 from .insert import play

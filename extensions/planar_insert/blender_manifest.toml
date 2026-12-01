@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "planar_insert"
+name = "Planar Insert"
+tagline = "Track a flat thing in a clip and pin an image to it"
+maintainer = "blender-tools contributors"
+type = "add-on"
+tags = ["Tracking", "Compositing"]
+
+blender_version_min = "5.3.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+[build]
+paths_exclude_pattern = ["__pycache__/"]

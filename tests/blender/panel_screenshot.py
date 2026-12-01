@@ -1,4 +1,4 @@
-"""Press the installed Auto Track's buttons in Blender's window and screenshot it.
+"""Press the installed extensions' buttons in Blender's window and screenshot it.
 
 bin/blender tests/blender/panel_screenshot.py --window --user [--windows]
     --send CLIP [--send TRUTH_JSON] [--send LIBRARY_BLEND] --out DIR
@@ -206,7 +206,7 @@ def press_light(clip, scene, o):
     """The Light section's buttons as o asks; {button: result}."""
     results = {}
     height = clip.size[1]
-    s = scene.tracksolve
+    s = scene.tracksolve_light
     s.light_type = o.light_type
     s.light_mode = o.light_mode or ("shadows" if o.light_pair else "soft")
     s.light_soft_key = o.soft_key
@@ -234,7 +234,7 @@ def press_light(clip, scene, o):
 
 
 def press_drop(scene, o, library):
-    s = scene.tracksolve
+    s = scene.tracksolve_drop
     s.drop_count = o.drop_count
     s.drop_size = o.cube_size
     s.drop_scale = o.drop_scale

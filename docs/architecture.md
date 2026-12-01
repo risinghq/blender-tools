@@ -8,22 +8,26 @@ commands in `blender_tools.cli`.
 
 ## Layout
 
-| Path                                                        | What it holds                                                                                                      |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| [`blender_tools/core/`](../blender_tools/core/)             | The shared code. Every extension gets its own copy.                                                                |
-| [`blender_tools/autotrack/`](../blender_tools/autotrack/)   | The camera solve, its verdict, rolling shutter and the export.                                                     |
-| [`blender_tools/setbuild/`](../blender_tools/setbuild/)     | The surface, densify, the scale, and the floor, proxies and holdouts.                                              |
-| [`blender_tools/lightmatch/`](../blender_tools/lightmatch/) | The key light and environment matched to the footage.                                                              |
-| [`blender_tools/simulate/`](../blender_tools/simulate/)     | Rigid body drops and Mantaflow smoke or fire on the set.                                                           |
-| [`blender_tools/planar/`](../blender_tools/planar/)         | The planar track of 4 corners and the image pinned to it.                                                          |
-| [`blender_tools/platecomp/`](../blender_tools/platecomp/)   | The render over the plate, with the plate's grain and shutter.                                                     |
-| [`blender_tools/cli/`](../blender_tools/cli/)               | The shell commands and the headless Blender side they run. No extension ships it.                                  |
-| [`extensions/track_solve/`](../extensions/track_solve/)     | Auto Track's extension: `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version. |
-| [`extensions/smoke/`](../extensions/smoke/)                 | Smoke over Footage: the Smoke tab of the Movie Clip Editor. It works on Auto Track's solve.                        |
-| [`bin/`](../bin/)                                           | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                    |
-| [`tools/build.py`](../tools/build.py)                       | Builds every extension and the extension repository into `dist/`.                                                  |
-| [`tools/install-blender.sh`](../tools/install-blender.sh)   | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                      |
-| [`tests/`](../tests/)                                       | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                 |
+| Path                                                              | What it holds                                                                                                                                                 |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`blender_tools/core/`](../blender_tools/core/)                   | The shared code. Every extension gets its own copy.                                                                                                           |
+| [`blender_tools/autotrack/`](../blender_tools/autotrack/)         | The camera solve, its verdict, rolling shutter and the export.                                                                                                |
+| [`blender_tools/setbuild/`](../blender_tools/setbuild/)           | The surface, densify, the scale, and the floor, proxies and holdouts.                                                                                         |
+| [`blender_tools/lightmatch/`](../blender_tools/lightmatch/)       | The key light and environment matched to the footage.                                                                                                         |
+| [`blender_tools/simulate/`](../blender_tools/simulate/)           | Rigid body drops and Mantaflow smoke or fire on the set.                                                                                                      |
+| [`blender_tools/planar/`](../blender_tools/planar/)               | The planar track of 4 corners and the image pinned to it.                                                                                                     |
+| [`blender_tools/platecomp/`](../blender_tools/platecomp/)         | The render over the plate, with the plate's grain and shutter.                                                                                                |
+| [`blender_tools/cli/`](../blender_tools/cli/)                     | The shell commands and the headless Blender side they run. No extension ships it.                                                                             |
+| [`extensions/track_solve/`](../extensions/track_solve/)           | Auto Track: the Track tab's Auto Track panel. Each extension holds `__init__.py` with its operators and panel, and `blender_manifest.toml` without a version. |
+| [`extensions/set_from_footage/`](../extensions/set_from_footage/) | Set from Footage: the Set tab, with the surface, scale and layout.                                                                                            |
+| [`extensions/light_match/`](../extensions/light_match/)           | Light Match: the Light tab.                                                                                                                                   |
+| [`extensions/drop/`](../extensions/drop/)                         | Drop Bodies: the Drop tab.                                                                                                                                    |
+| [`extensions/planar_insert/`](../extensions/planar_insert/)       | Planar Insert: the Planar tab.                                                                                                                                |
+| [`extensions/smoke/`](../extensions/smoke/)                       | Smoke over Footage: the Smoke tab.                                                                                                                            |
+| [`bin/`](../bin/)                                                 | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                                                               |
+| [`tools/build.py`](../tools/build.py)                             | Builds every extension and the extension repository into `dist/`.                                                                                             |
+| [`tools/install-blender.sh`](../tools/install-blender.sh)         | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                                                                 |
+| [`tests/`](../tests/)                                             | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                                                            |
 
 `blender_tools.core` modules:
 
@@ -48,6 +52,7 @@ commands in `blender_tools.cli`.
 | [`panorama`](../blender_tools/core/panorama.py)   | no  | Equirectangular panoramas as Blender's Environment Texture reads them: each pixel's direction and solid angle, the fill of unseen directions, irradiance, and the brightest cap. |
 | [`install`](../blender_tools/core/install.py)     | no  | `bin/install`: adds the built repository to a Blender and installs or updates its extensions.                                                                                    |
 | [`scene`](../blender_tools/core/scene.py)         | yes | The scene, tracking settings, the solved camera, and the keys the steps store.                                                                                                   |
+| [`panel`](../blender_tools/core/panel.py)         | yes | What every extension's panel shares: the open clip, poll refusals, running a step, result rows and boxes, and clicked corners drawn over the footage.                            |
 | [`editor`](../blender_tools/core/editor.py)       | yes | The Movie Clip Editor context and every `bpy.ops` call the tracker makes.                                                                                                        |
 | [`tracks`](../blender_tools/core/tracks.py)       | no  | Feature detection, tracking, and the set of tracks the solver may use.                                                                                                           |
 | [`options`](../blender_tools/core/options.py)     | no  | Tracking options for the camera and the planar track. Pixel sizes are for 1080 lines and scale to the clip.                                                                      |
@@ -432,7 +437,7 @@ sizes. It is plain Python, so `bin/scale` lists the presets without numpy.
 [`layout`](../blender_tools/setbuild/layout.py) builds the meshes that stand in
 for the real room. Each is a Cycles shadow catcher: it catches the shadows of
 what is dropped and hides from the camera what is behind it, so the footage
-shows there. A drop makes each one a passive rigid body. The panel's Layout
+shows there. A drop makes each one a passive rigid body. The Set tab's Layout
 section, `bin/proxy` and `bin/holdout` all call it.
 
 1. The floor is the surface plane. With a proxy set it is the convex hull of the
@@ -508,9 +513,9 @@ Track's.
 ## Light
 
 [`light`](../blender_tools/lightmatch/light.py) makes the key light and the
-world. `bin/light` and the panel's Light section call it, and `layout.rebuild`
-and the render setup call `apply_light`, so the light follows the surface and
-the scale. A new solve removes it with the rest of the setup.
+world. `bin/light` and the Light tab call it, and `layout.rebuild` and the
+render setup call `apply_light`, so the light follows the surface and the scale.
+A new solve removes it with the rest of the setup.
 
 1. A shadow pair's object point is where the ray through its pixel meets a
    holdout, from a BVH tree of the holdouts, or a solved track within 8 px above

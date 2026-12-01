@@ -41,7 +41,6 @@ from ..core.scene import (
     LIGHT,
     LIGHT_KEY,
     PROXY,
-    SCALE_KEY,
     SURFACE,
     SURFACE_KEY,
     camera_matrices,
@@ -54,6 +53,7 @@ from ..core.scene import (
     stored,
     tag,
     tagged,
+    units,
 )
 from ..core.sheet import changed, write_png
 from . import shadows
@@ -1373,9 +1373,8 @@ def light_report(scene, clip):
     record = stored(scene, LIGHT_KEY)
     if not record:
         return None
-    units = "metres" if stored(scene, SCALE_KEY) else "solve units"
     mode = light_mode(record)
-    report = {"units": units, "fitted": False, "mode": mode, "mode_from": _mode_from(record)}
+    report = {"units": units(scene), "fitted": False, "mode": mode, "mode_from": _mode_from(record)}
     fitted = record.get("fitted") if mode == "shadows" else None
     soft = record.get("soft") if mode == "soft" else None
     if soft:

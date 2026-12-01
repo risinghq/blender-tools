@@ -17,8 +17,8 @@ from ..core.scene import (
     DROPPED,
     DROPPED_BEFORE,
     HOLDOUT,
+    METRES,
     PROXY,
-    SCALE_KEY,
     SURFACE,
     SURFACE_KEY,
     camera_matrices,
@@ -28,6 +28,7 @@ from ..core.scene import (
     stored,
     tag,
     tagged,
+    units,
 )
 from ..platecomp.render import setup_render
 from . import placement
@@ -469,7 +470,7 @@ def drop_objects(
     _bake(scene, world)
     rests = _rests(scene, bodies)
     setup_render(scene, clip)
-    metric = stored(scene, SCALE_KEY) is not None
+    metric = units(scene) == METRES
     cubes = []
     for r, p, (obj, _) in zip(rests, plan, bodies, strict=True):
         prototype = prototypes[p["prototype"]]
@@ -484,7 +485,7 @@ def drop_objects(
             }
         )
     report = {
-        "units": "metres" if metric else "solve units",
+        "units": units(scene),
         "warning": None if metric else NOT_PHYSICAL,
         "count": count,
         "size": size,

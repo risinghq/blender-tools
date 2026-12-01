@@ -1,0 +1,21 @@
+# Drop objects onto the set
+
+```sh
+bin/drop out/clip.blend --count 12 --size 0.06
+bin/preview out/clip.blend
+```
+
+The Drop Bodies extension does the same in Blender, in the Movie Clip Editor's
+Drop tab: choose Cubes, an Object or a Collection, from this file or another,
+and press Drop. It needs a surface from [Set from Footage](set-from-footage.md).
+Drop also sets the scene up to render; [render.md](render.md) renders it.
+
+`bin/drop` drops cubes onto the surface from above the frame and bakes their
+fall. Each lands where the camera sees it from the first frame until it is down.
+`--object` or `--collection` drops copies of that instead, from `--from FILE` or
+the `.blend` itself, turned up to `--tilt` and `--spin` degrees and scaled in
+`--scale MIN,MAX`. A new drop replaces the last one. Without a scale it warns
+that gravity and sizes are not physical.
+
+`bin/preview` renders `clip-preview.mp4` at half resolution with 16 samples, and
+`clip-preview.png`, a contact sheet of nine frames of the composite.

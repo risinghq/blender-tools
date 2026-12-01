@@ -1,0 +1,22 @@
+# Add smoke or fire
+
+```sh
+bin/smoke out/clip.blend --at 100 1100,900
+bin/smoke out/clip.blend --object "Cube 01" --kind fire --voxel 0.02
+bin/render out/clip.blend --frames 1 48
+```
+
+The Smoke over Footage extension does the same in Blender, in the Movie Clip
+Editor's Smoke tab, with Click Emitter, Emit from Object and Clear Smoke. Both
+bake Mantaflow smoke on a solved clip with a surface. The proxies, holdouts and
+dropped bodies stop it.
+
+- `--at F X,Y` emits from a point clicked on the surface on frame F, from the
+  top left, `--radius` across; `--object NAME` emits from that mesh as it moves.
+- `--kind` is `smoke`, `fire` or `both`. `--density` sets how thick it looks,
+  and `--no-noise` skips the detail pass.
+- The domain reaches `--around` past the emitter's path and `--above` over it,
+  in metres. `--voxel` is the cell size: 0.01 m is the default, and 0.02 m bakes
+  about eight times faster to try a setup.
+- The bake goes to `clip-smoke/` beside the `.blend`. The report warns when the
+  smoke leaves the domain's top where the camera sees it: raise `--above`.

@@ -305,6 +305,29 @@ def test_liquid_poured_over_a_clicked_point_stops_and_drains_away(ground):
     assert blend.with_name("liquid-liquid").is_dir()
 
 
+def test_a_new_solve_clears_smoke_sand_and_liquid_and_gives_back_the_filled_objects(ground):
+    blend, _ = oriented(ground, "resolve")
+    truth = json.loads(ground[1].read_text())
+    click = ",".join(f"{v:.3f}" for v in true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0])
+    steps(blend, ["own_cube", "Jug", [0.3, 0.0], 0.1], ["own_cube", "Box", [-0.3, 0.0], 0.1])
+    done("smoke", blend, "--at", 1, click, "--preset", "draft", "--voxel", 0.04)
+    done("sand", blend, "--object", "Box", "--preset", "draft")
+    done("liquid", blend, "--object", "Jug", "--preset", "draft", "--seconds", 0.5)
+    caches = [blend.with_name(f"resolve-{kind}") for kind in ("smoke", "liquid")]
+    before = steps(blend, ["leftovers"])[0]["result"]
+    assert {"Jug", "Box"} <= set(before["hidden"]), before
+    assert "Jug" in before["fluid"] and len(before["keys"]) == 3, before
+    assert all(list(c.rglob("*.vdb")) for c in caches)
+
+    cleared, left = (s["result"] for s in steps(blend, ["clear"], ["leftovers"]))
+
+    assert cleared is True
+    assert left["blocks"] == [] and left["keys"] == [], left
+    assert left["fluid"] == [], left
+    assert not {"Jug", "Box"} & set(left["hidden"]), left
+    assert not any(list(c.rglob("*.vdb")) for c in caches)
+
+
 @pytest.mark.parametrize(
     "surfaced, calls, refusals",
     [

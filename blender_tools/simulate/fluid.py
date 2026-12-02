@@ -14,11 +14,17 @@ import bpy
 import numpy as np
 
 from ..core import plane
-from ..core.scene import DROPPED, HOLDOUT, PROXY, cast_on_surface, scene_matrix, tag, tagged
+from ..core.scene import (
+    DROPPED,
+    FLUID_COLLIDER,
+    HOLDOUT,
+    PROXY,
+    cast_on_surface,
+    scene_matrix,
+    tag,
+    tagged,
+)
 
-# One Fluid modifier fits on an object, so Smoke and Liquid share each
-# collider's effector.
-COLLIDER = "Fluid Collider"
 MAX_RESOLUTION = 512
 SIDES = ("top", "front", "back", "left", "right")
 
@@ -144,14 +150,14 @@ def colliders(emitter):
             continue
         fluid = next((m for m in obj.modifiers if m.type == "FLUID"), None)
         if fluid is None:
-            fluid = obj.modifiers.new(COLLIDER, "FLUID")
+            fluid = obj.modifiers.new(FLUID_COLLIDER, "FLUID")
             fluid.fluid_type = "EFFECTOR"
             effector = fluid.effector_settings
             effector.effector_type = "COLLISION"
             # A one-sided plane encloses no volume, so Mantaflow fills a
             # layer beside it.
             effector.use_plane_init = _flat(obj)
-        if fluid.name == COLLIDER:
+        if fluid.name == FLUID_COLLIDER:
             found.append(obj)
     return found
 
@@ -162,7 +168,7 @@ def _flat(obj):
 
 def free_emitter(obj):
     """Take obj's collider effector off, so it can carry a flow."""
-    modifier = obj.modifiers.get(COLLIDER)
+    modifier = obj.modifiers.get(FLUID_COLLIDER)
     if modifier and modifier.type == "FLUID":
         obj.modifiers.remove(modifier)
 
@@ -174,32 +180,3 @@ def bake(obj):
     # directory; baking from the cache folder keeps it there.
     with bpy.context.temp_override(object=obj, active_object=obj), chdir(folder):
         bpy.ops.fluid.bake_all()
-
-
-def clear(role, emitter_role, flow):
-    """Free and remove the domains tagged role, the objects and data tagged
-    either role, the flow modifiers named flow, and the colliders once no
-    domain is left."""
-    for obj in tagged(role):
-        if obj.modifiers and obj.modifiers[0].type == "FLUID":
-            with bpy.context.temp_override(object=obj, active_object=obj):
-                bpy.ops.fluid.free_all()
-    for obj in bpy.data.objects:
-        modifier = obj.modifiers.get(flow)
-        if modifier and modifier.type == "FLUID":
-            obj.modifiers.remove(modifier)
-    blocks = (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.actions)
-    found = [b for kind in blocks for r in (role, emitter_role) for b in tagged(r, kind)]
-    if found:
-        bpy.data.batch_remove(found)
-    domains = [
-        m
-        for obj in bpy.data.objects
-        for m in obj.modifiers
-        if m.type == "FLUID" and m.fluid_type == "DOMAIN"
-    ]
-    if not domains:
-        for obj in bpy.data.objects:
-            modifier = obj.modifiers.get(COLLIDER)
-            if modifier and modifier.type == "FLUID":
-                obj.modifiers.remove(modifier)

@@ -16,7 +16,7 @@ import bpy
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
-from ..core import plane
+from ..core import contract, plane
 from ..core.scene import (
     DROPPED,
     HOLDOUT,
@@ -28,7 +28,6 @@ from ..core.scene import (
     cast_on_surface,
     scene_matrix,
     store,
-    stored,
     tag,
     tagged,
     units,
@@ -101,18 +100,7 @@ def _check(radius, height, above, voxel, friction):
 def clear_sand(scene):
     """Remove the sand's object, mesh, material and node group, show the
     object it filled in the render again, and leave the cache on disk."""
-    report = stored(scene, SAND_KEY)
-    source = report and report["source"]
-    if source and not source["clicked"]:
-        obj = bpy.data.objects.get(source["name"])
-        if obj is not None and obj.get(SAND_SOURCE):
-            obj.hide_render = False
-            del obj[SAND_SOURCE]
-    blocks = (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.node_groups)
-    found = [b for kind in blocks for b in tagged(SAND, kind)]
-    if found:
-        bpy.data.batch_remove(found)
-    store(scene, SAND_KEY, None)
+    contract.clear(scene, contract.SAND_STEP)
 
 
 def _lattice(low, high, spacing, seed=0):

@@ -29,6 +29,12 @@ SAND_SOURCE = "tracksolve_sand_source"
 LIQUID_KEY = "tracksolve_liquid"
 # Marks the object the liquid filled, which the pour hides from the render.
 LIQUID_SOURCE = "tracksolve_liquid_source"
+# The Fluid modifiers Smoke and Liquid add, also to objects of the user's.
+SMOKE_FLOW = "Smoke Flow"
+LIQUID_FLOW = "Liquid Flow"
+# One Fluid modifier fits on an object, so Smoke and Liquid share each
+# collider's effector.
+FLUID_COLLIDER = "Fluid Collider"
 ORIGIN = "origin"
 SURFACE = "surface"
 DROPPED = "dropped"

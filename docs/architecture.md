@@ -120,9 +120,13 @@ Vendored copies share no Python state, so one extension never calls another.
 Steps meet only in Blender data: the scene keys each step stores, the
 `tracksolve_role` tag on each object a step makes, and one handler.
 [`core/contract`](../blender_tools/core/contract.py) names each step's keys and
-roles, so any extension can clear a later step without importing it:
+roles, so any extension can clear a later step without importing it. A step that
+touches an object of the user's also names the Fluid modifiers it adds and the
+mark it leaves on an object it hid from the render. Clearing frees a removed
+fluid domain's cache and the rigid body bake.
 
-- A new solve clears every step after it (`contract.AFTER_SOLVE`).
+- A new solve clears every step after it (`contract.AFTER_SOLVE`), the
+  simulations included.
 - A new surface, scale or layout clears the drop (`contract.DROP`).
 - A step that changes the set calls `contract.set_changed`, which bumps the
   scene's `tracksolve_set` revision. Light Match registers a

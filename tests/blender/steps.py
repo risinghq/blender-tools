@@ -20,7 +20,9 @@ frames of the composite, with objects hidden from it, and "lowest" gives
 each dropped body's points nearest a plane, "volume" sums the dropped
 meshes' volumes. "legacy" drops a body the
 way bin/drop did when its role was "cube", and "roles" counts the
-objects, meshes, materials and collections of each role.
+objects, meshes, materials and collections of each role. "own_cube" adds
+an object of the user's and saves in place, and "leftovers" lists what
+Smoke, Sand and Liquid left behind.
 """
 
 import json
@@ -156,6 +158,37 @@ def save(scene, clip, name):
     path = str(Path(bpy.data.filepath).with_name(name))
     bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
     return path
+
+
+def own_cube(scene, clip, name, point, size):
+    """Stand an untagged cube of size, an object of the user's, on the
+    surface at point, and save the file in place."""
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=size)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    obj = bpy.data.objects.new(name, mesh)
+    scene.collection.objects.link(obj)
+    obj.location = (point[0], point[1], size / 2)
+    bpy.ops.wm.save_mainfile()
+    return name
+
+
+def leftovers(scene, clip):
+    """What Smoke, Sand and Liquid left in the file: blocks with their
+    roles, their keys, Fluid modifiers, and objects hidden from the render."""
+    roles = {r for s in (contract.SMOKE, contract.SAND_STEP, contract.LIQUID) for r in s.roles}
+    keys = [k for s in (contract.SMOKE, contract.SAND_STEP, contract.LIQUID) for k in s.keys]
+    kinds = ("objects", "meshes", "materials", "node_groups", "actions")
+    return {
+        "blocks": [
+            b.name for kind in kinds for b in getattr(bpy.data, kind) if b.get(ROLE_KEY) in roles
+        ],
+        "keys": [k for k in keys if k in scene],
+        "fluid": [o.name for o in bpy.data.objects for m in o.modifiers if m.type == "FLUID"],
+        "hidden": [o.name for o in bpy.data.objects if o.hide_render],
+    }
 
 
 def holdout(scene, clip, frame, pixels, shape, height=None, top=None, name=None):
@@ -378,6 +411,8 @@ STEPS = {
     "library": library,
     "legacy": legacy,
     "roles": roles,
+    "own_cube": own_cube,
+    "leftovers": leftovers,
     "find": lambda s, c, pick=None: find_surface(s, c, pick),
     "pick": lambda s, c, index: pick_surface(s, c, index),
     "densify": lambda s, c: densify(s, c, log=lambda line: None)[0],

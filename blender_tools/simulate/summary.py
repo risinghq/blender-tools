@@ -1,4 +1,4 @@
-"""Short lines that state a drop's or a smoke bake's result. Plain Python,
+"""Short lines that state a drop's, a smoke bake's or a sand bake's result. Plain Python,
 no bpy."""
 
 from ..core.lines import number, unit
@@ -47,4 +47,20 @@ def smoke_lines(smoke):
         lines.append(f"Top of the plume on frame {smoke['frames'][1]}: {top} {u}")
     if smoke["warning"]:
         lines.append(f"Warning: {smoke['warning']}")
+    return lines
+
+
+def sand_lines(sand):
+    u = unit(sand)
+    source = sand["source"]
+    poured = "a clicked pour" if source["clicked"] else source["name"]
+    last = sand["frames"][1]
+    lines = [
+        f"{sand['grains']} grains from {poured}, cells of {number(sand['voxel'])} {u}, "
+        f"{sand['substeps']} steps a frame, baked in {sand['bake_seconds']:.0f} s",
+        f"{sand['resting']} of {sand['grains']} at rest on frame {last}, "
+        f"top of the pile {number(sand['top'])} {u}",
+    ]
+    if sand["warning"]:
+        lines.append(f"Warning: {sand['warning']}")
     return lines

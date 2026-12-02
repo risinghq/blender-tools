@@ -14,7 +14,7 @@ commands in `blender_tools.cli`.
 | [`blender_tools/autotrack/`](../blender_tools/autotrack/)         | The camera solve, its verdict, rolling shutter and the export.                                                                                                |
 | [`blender_tools/setbuild/`](../blender_tools/setbuild/)           | The surface, densify, the scale, and the floor, proxies and holdouts.                                                                                         |
 | [`blender_tools/lightmatch/`](../blender_tools/lightmatch/)       | The key light and environment matched to the footage.                                                                                                         |
-| [`blender_tools/simulate/`](../blender_tools/simulate/)           | Rigid body drops and Mantaflow smoke or fire on the set.                                                                                                      |
+| [`blender_tools/simulate/`](../blender_tools/simulate/)           | Rigid body drops, Mantaflow smoke or fire, and Newton MPM sand on the set.                                                                                    |
 | [`blender_tools/planar/`](../blender_tools/planar/)               | The planar track of 4 corners and the image pinned to it.                                                                                                     |
 | [`blender_tools/platecomp/`](../blender_tools/platecomp/)         | The render over the plate, with the plate's grain and shutter.                                                                                                |
 | [`blender_tools/cli/`](../blender_tools/cli/)                     | The shell commands and the headless Blender side they run. No extension ships it.                                                                             |
@@ -24,6 +24,7 @@ commands in `blender_tools.cli`.
 | [`extensions/drop/`](../extensions/drop/)                         | Drop Bodies: the Drop tab.                                                                                                                                    |
 | [`extensions/planar_insert/`](../extensions/planar_insert/)       | Planar Insert: the Planar tab.                                                                                                                                |
 | [`extensions/smoke/`](../extensions/smoke/)                       | Smoke over Footage: the Smoke tab.                                                                                                                            |
+| [`extensions/sand/`](../extensions/sand/)                         | Sand over Footage: the Sand tab.                                                                                                                              |
 | [`bin/`](../bin/)                                                 | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                                                               |
 | [`tools/build.py`](../tools/build.py)                             | Builds every extension and the extension repository into `dist/`.                                                                                             |
 | [`tools/demos.py`](../tools/demos.py)                             | Builds a demo `.blend` and its footage for each extension into `dist/demos/`, with `tools/open_clip.py` for the clips it leaves untracked.                    |
@@ -145,7 +146,12 @@ render uses the fixed sun and grey world from
 2. For each addon in `ADDONS`, it copies the extension folder and the addon's
    packages from `blender_tools/`, `core` among them, into a staging folder. It
    writes `version` at the top of the staged manifest. Then it runs
-   `blender --command extension build`.
+   `blender --command extension build`. An addon in `WHEELS` also gets the
+   wheels `uv.lock` pins for its packages, downloaded once into
+   `~/.cache/blender-tools/wheels`, checked against the lock's SHA-256 and named
+   in the manifest. Blender builds one zip per platform for it.
+   `--platform linux-x64`, repeatable, limits the build to those platforms; the
+   tests build only `linux-x64`.
 3. It runs `blender --command extension server-generate --html` over the zips.
    That writes `index.json` and `index.html` beside them in `dist/`.
 

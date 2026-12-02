@@ -264,6 +264,25 @@ def test_smoke_from_a_clicked_point_on_the_floor_rises(ground):
     assert blend.with_name("smoke-smoke").is_dir()
 
 
+def test_sand_poured_over_a_clicked_point_lands_on_the_floor_and_rests(ground):
+    blend, _ = oriented(ground, "sand")
+    truth = json.loads(ground[1].read_text())
+    click = true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0]
+
+    at = ",".join(f"{v:.3f}" for v in click)
+    report = done("sand", blend, "--at", 1, at, "--preset", "draft")
+
+    assert report["source"]["clicked"] is True, report["source"]
+    assert report["voxel"] == 0.04
+    # The pour starts 0.3 above the floor and ends as a pile on it.
+    assert report["below_surface"] == 0, report
+    assert report["top"] < 0.3, report
+    assert report["resting"] > 0.9 * report["grains"], report
+    frames = sorted(blend.with_name("sand-sand").glob("grains_*.ply"))
+    first, last = report["frames"]
+    assert len(frames) == last - first + 1
+
+
 @pytest.mark.parametrize(
     "surfaced, calls, refusals",
     [

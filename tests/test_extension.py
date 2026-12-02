@@ -17,7 +17,8 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     first = subprocess.run(install, capture_output=True, text=True, env=env)
     again = subprocess.run(install, capture_output=True, text=True, env=env)
     assert first.returncode == again.returncode == 0, first.stderr + again.stderr
-    for addon in ("track_solve", "set_from_footage", "light_match", "drop", "planar_insert"):
+    addons = ("track_solve", "set_from_footage", "light_match", "drop", "planar_insert", "sand")
+    for addon in addons:
         assert f"installed blender_tools.{addon} {version}" in first.stdout
         assert f"blender_tools.{addon} {version} is up to date" in again.stdout
 
@@ -54,6 +55,13 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     # The Dice preset sets the size; the count set after it wins.
     assert steps["drop"]["count"] == len(steps["drop"]["cubes"]) == 3
     assert steps["drop"]["size"] == pytest.approx(0.016)
+    # warp and newton load from the wheels the Sand archive carries.
+    sand = steps["sand"]
+    assert sand["voxel"] == 0.04 and sand["below_surface"] == 0, sand
+    proxies = [p["object"] for p in steps["proxies"]["planes"]]
+    proxies.append(steps["proxies"]["room_floor"]["object"])
+    dropped = [c["name"] for c in steps["drop"]["cubes"]]
+    assert sorted(sand["colliders"]) == sorted([*dropped, *proxies, "Holdout 1"]), sand
     kept, wall = steps["proxies"]["planes"]
     assert kept["facing"] == wall["facing"] == "wall", steps["proxies"]["planes"]
     assert sorted(wall["tracks"]) == outlined and len(outlined) >= 6, (wall, outlined)

@@ -180,6 +180,22 @@ The rectangle presets, `--preset` of `bin/surface --rect`, in metres:
 | `corners`          | A box's 4 footprint corners on the surface.                                                                                      |
 | `radius`           | A cylinder's radius.                                                                                                             |
 | `collision_shape`  | The rigid-body shape: `BOX`, `CONVEX_HULL` or `CYLINDER`.                                                                        |
+| `matted`           | True when the holdout has a matte from `bin/matte`.                                                                              |
+
+## Matte report
+
+`bin/matte` writes `clip-matte.json`:
+
+| Key        | Meaning                                                                                             |
+| ---------- | --------------------------------------------------------------------------------------------------- |
+| `name`     | The holdout matted.                                                                                 |
+| `frames`   | The first and last frame with a mask.                                                               |
+| `folder`   | The masks' folder, relative to the `.blend`: one PNG per frame, named by scene frame.               |
+| `seed`     | The frame the object was marked on.                                                                 |
+| `box`      | The holdout's box on that frame, its top-left and bottom-right corners in pixels from the top left. |
+| `clicks`   | How many `--on` and `--off` points were given.                                                      |
+| `coverage` | The share of the seed frame the mask covers.                                                        |
+| `lost`     | The frames whose mask is empty.                                                                     |
 
 ## Light report
 

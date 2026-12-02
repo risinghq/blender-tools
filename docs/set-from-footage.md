@@ -66,3 +66,21 @@ centre and a rim point. `--height`, or a point on its near top edge, `--top`, on
 
 In Blender, Add Holdout takes clicks on the object's footprint, then, unless a
 height is typed, one on its top edge on another frame.
+
+## Mattes
+
+```sh
+bin/matte out/clip.blend --holdout "Holdout 1" --on 1480,620 --off 1700,560
+```
+
+A holdout hides the CG behind its whole box. `bin/matte` cuts that to the real
+object's outline: SAM 2.1 follows the object through the plate from the frame
+its footprint was clicked on, or `--frame`, seeded with the holdout's box there.
+`--on` and `--off` add points on and off the object on that frame, from the top
+left. The masks go to `clip-matte/NAME/`, one PNG per frame, beside the
+`.blend`. The first run downloads the model, 182 MB, to
+`~/.cache/blender-tools/models`. The model runs on the CPU, about 5 s a frame on
+eight cores. A matted holdout catches no shadows.
+
+In Blender, the mask button on a holdout's row mattes it from its footprint
+frame.

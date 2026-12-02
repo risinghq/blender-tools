@@ -6,7 +6,8 @@ The floor proxy is the surface plane, cut to the surface's outline. Walls
 are ranked planes the user keeps, or planes through tracks the user names.
 The room floor is a wide plane below the surface, so a body that falls off
 the edge lands. A holdout is a box or a cylinder over a real object's footprint on the
-surface.
+surface. A matted holdout hides only what its matte covers, and catches no
+shadows: Cycles hides everything behind a shadow catcher from the camera.
 
 Both store what they measured in the solve's space, so orient() rebuilds
 them in the scene whenever the surface or the scale changes.
@@ -25,6 +26,7 @@ from ..core.scene import (
     FOUND_KEY,
     HOLDOUT,
     HOLDOUT_KEY,
+    HOLDOUT_MATTE,
     PROXY,
     PROXY_KEY,
     SCALE_KEY,
@@ -128,6 +130,55 @@ def _remove(role):
             bpy.data.meshes.remove(mesh)
 
 
+def _remove_mattes():
+    for mat in tagged(HOLDOUT_MATTE, bpy.data.materials):
+        bpy.data.materials.remove(mat)
+    for image in tagged(HOLDOUT_MATTE, bpy.data.images):
+        bpy.data.images.remove(image)
+
+
+def _matte_material(record, colour):
+    """The holdout's own material when the matte step tracked it: a camera
+    ray takes the plate where the matte is 1 and passes through where it is
+    0, and every other ray sees the stand-in. The matte is a sequence of
+    masks named by scene frame, read in the render's window coordinates.
+
+    A shadow catcher hides what is behind it from the camera whatever its
+    material, so a matted holdout is not one and catches no shadows."""
+    matte = record["matte"]
+    first, last = matte["frames"]
+    image = tag(bpy.data.images.load(f"{matte['folder']}{first:04}.png"), HOLDOUT_MATTE)
+    image.source = "SEQUENCE"
+    image.colorspace_settings.name = "Non-Color"
+    mat = tag(bpy.data.materials.new(f"{record['name']} Matte"), HOLDOUT_MATTE)
+    mat.diffuse_color = colour
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    surface = nodes["Principled BSDF"]
+    surface.inputs["Base Color"].default_value = (*colour[:3], 1.0)
+    coords = nodes.new("ShaderNodeTexCoord")
+    texture = nodes.new("ShaderNodeTexImage")
+    texture.image = image
+    user = texture.image_user
+    user.frame_start = first
+    user.frame_offset = first - 1
+    user.frame_duration = last - first + 1
+    user.use_auto_refresh = True
+    path = nodes.new("ShaderNodeLightPath")
+    through = nodes.new("ShaderNodeBsdfTransparent")
+    plate = nodes.new("ShaderNodeHoldout")
+    matted = nodes.new("ShaderNodeMixShader")
+    camera = nodes.new("ShaderNodeMixShader")
+    links.new(coords.outputs["Window"], texture.inputs["Vector"])
+    links.new(texture.outputs["Color"], matted.inputs[0])
+    links.new(through.outputs[0], matted.inputs[1])
+    links.new(plate.outputs[0], matted.inputs[2])
+    links.new(path.outputs["Is Camera Ray"], camera.inputs[0])
+    links.new(surface.outputs[0], camera.inputs[1])
+    links.new(matted.outputs[0], camera.inputs[2])
+    links.new(camera.outputs[0], nodes["Material Output"].inputs["Surface"])
+    return mat
+
+
 def _cameras_in_scene(scene, clip):
     matrices = camera_matrices(solver_camera(scene, clip), clip)
     return np.array([m[:3, 3] for m in matrices.values()])
@@ -212,6 +263,9 @@ def _holdout_object(scene, record, matrix, factor):
     place = Matrix.Translation((middle[0], middle[1], height / 2)) @ Matrix.Rotation(turn, 4, "Z")
     obj.matrix_world = place
     obj.display_type = "WIRE"
+    if "matte" in record:
+        mesh.materials[0] = _matte_material(record, HOLDOUT_COLOUR)
+        obj.is_shadow_catcher = False
     return obj
 
 
@@ -221,6 +275,7 @@ def rebuild(scene, clip):
     set's revision so the light rebuilds on them."""
     _remove(PROXY)
     _remove(HOLDOUT)
+    _remove_mattes()
     surface = stored(scene, SURFACE_KEY)
     if not surface or camera_refusal(scene, clip):
         return
@@ -257,7 +312,8 @@ def rebuild(scene, clip):
     bpy.context.view_layer.update()
 
 
-def _layout_refusal(scene, clip):
+def layout_refusal(scene, clip):
+    """Why nothing can stand in for the room yet, or None."""
     reason = camera_refusal(scene, clip)
     if reason:
         return reason
@@ -314,7 +370,7 @@ def proxy_refusal(scene, clip, planes, margin, tracks=(), floor_depth=None, floo
     """Why the proxy set cannot be built from the ranked planes numbered
     planes, from 1, the planes through each list of track names in tracks,
     and the room floor set_proxies takes, or None."""
-    reason = _layout_refusal(scene, clip)
+    reason = layout_refusal(scene, clip)
     if reason:
         return reason
     if margin < 0:
@@ -390,7 +446,7 @@ def set_proxies(
 def clear_proxies(scene, clip):
     """Remove the wall proxies and give the surface plane back the
     rectangle around the surface."""
-    reason = _layout_refusal(scene, clip)
+    reason = layout_refusal(scene, clip)
     if reason:
         raise ValueError(reason)
     contract.clear(scene, contract.DROP)
@@ -438,7 +494,7 @@ def _units(scene):
 def holdout_refusal(scene, clip, frame, pixels, shape, height=None, top=None):
     """Why the holdout cannot be added, or None. pixels None checks all but
     the clicks, before they are made."""
-    reason = _layout_refusal(scene, clip)
+    reason = layout_refusal(scene, clip)
     if reason:
         return reason
     if shape not in SHAPES:
@@ -565,6 +621,7 @@ def holdout_report(scene, name):
         "height_from": "top click" if "top" in record else "typed",
         "top": record.get("top"),
         "collision_shape": obj[COLLISION_KEY],
+        "matted": "matte" in record,
     }
     if record["kind"] == "cylinder":
         report["radius"] = round(record["radius_solve"] * factor, 6)

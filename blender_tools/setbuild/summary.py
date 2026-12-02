@@ -1,7 +1,7 @@
-"""Short lines that state the surface, densify, scale, proxy and holdout
-results. Plain Python, no bpy."""
+"""Short lines that state the surface, densify, scale, proxy, holdout and
+matte results. Plain Python, no bpy."""
 
-from ..core.lines import number, unit
+from ..core.lines import frame_ranges, number, unit
 
 
 def plane_line(index, plane, picked=False):
@@ -114,7 +114,19 @@ def holdout_lines(holdout):
     else:
         width, depth, _ = holdout["dimensions"]
         size = f"{number(width)} x {number(depth)}"
+    matted = ", matted" if holdout["matted"] else ""
     return [
         f"{holdout['name']}: {holdout['kind']} {size}, {number(holdout['height'])} {u} tall "
-        f"({holdout['height_from']}), at {number(x)}, {number(y)}"
+        f"({holdout['height_from']}), at {number(x)}, {number(y)}{matted}"
     ]
+
+
+def matte_lines(matte):
+    first, last = matte["frames"]
+    lines = [
+        f"{matte['name']}: matte on frames {first} to {last}, from frame {matte['seed']}, "
+        f"where it covers {number(matte['coverage'] * 100)}% of the frame"
+    ]
+    if matte["lost"]:
+        lines.append(f"Warning: no object found on frames {frame_ranges(matte['lost'])}")
+    return lines

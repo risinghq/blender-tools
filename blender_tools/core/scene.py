@@ -35,6 +35,9 @@ LIQUID_FLOW = "Liquid Flow"
 # One Fluid modifier fits on an object, so Smoke and Liquid share each
 # collider's effector.
 FLUID_COLLIDER = "Fluid Collider"
+DRAPE_KEY = "tracksolve_drape"
+# The Geometry Nodes modifier Drape puts on each collider, also the user's.
+DRAPE_COLLIDER = "Drape Collider"
 ORIGIN = "origin"
 SURFACE = "surface"
 DROPPED = "dropped"
@@ -48,6 +51,7 @@ SMOKE_EMITTER = "smoke emitter"
 LIQUID_DOMAIN = "liquid domain"
 LIQUID_EMITTER = "liquid emitter"
 SAND = "sand"
+DRAPE = "drape"
 METRES = "metres"
 SOLVE_UNITS = "solve units"
 

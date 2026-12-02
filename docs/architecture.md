@@ -14,7 +14,7 @@ commands in `blender_tools.cli`.
 | [`blender_tools/autotrack/`](../blender_tools/autotrack/)         | The camera solve, its verdict, rolling shutter and the export.                                                                                                |
 | [`blender_tools/setbuild/`](../blender_tools/setbuild/)           | The surface, densify, the scale, and the floor, proxies and holdouts.                                                                                         |
 | [`blender_tools/lightmatch/`](../blender_tools/lightmatch/)       | The key light and environment matched to the footage.                                                                                                         |
-| [`blender_tools/simulate/`](../blender_tools/simulate/)           | Rigid body drops, Mantaflow smoke, fire and liquid, and Newton MPM sand on the set.                                                                           |
+| [`blender_tools/simulate/`](../blender_tools/simulate/)           | Rigid body drops, Mantaflow smoke, fire and liquid, Newton MPM sand and Geometry Nodes cloth on the set.                                                      |
 | [`blender_tools/planar/`](../blender_tools/planar/)               | The planar track of 4 corners and the image pinned to it.                                                                                                     |
 | [`blender_tools/platecomp/`](../blender_tools/platecomp/)         | The render over the plate, with the plate's grain and shutter.                                                                                                |
 | [`blender_tools/cli/`](../blender_tools/cli/)                     | The shell commands and the headless Blender side they run. No extension ships it.                                                                             |
@@ -26,6 +26,7 @@ commands in `blender_tools.cli`.
 | [`extensions/smoke/`](../extensions/smoke/)                       | Smoke over Footage: the Smoke tab.                                                                                                                            |
 | [`extensions/sand/`](../extensions/sand/)                         | Sand over Footage: the Sand tab.                                                                                                                              |
 | [`extensions/liquid/`](../extensions/liquid/)                     | Liquid over Footage: the Liquid tab.                                                                                                                          |
+| [`extensions/drape/`](../extensions/drape/)                       | Drape over Footage: the Drape tab.                                                                                                                            |
 | [`bin/`](../bin/)                                                 | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                                                               |
 | [`tools/build.py`](../tools/build.py)                             | Builds every extension and the extension repository into `dist/`.                                                                                             |
 | [`tools/demos.py`](../tools/demos.py)                             | Builds a demo `.blend` and its footage for each extension into `dist/demos/`, with `tools/open_clip.py` for the clips it leaves untracked.                    |
@@ -121,9 +122,9 @@ Steps meet only in Blender data: the scene keys each step stores, the
 `tracksolve_role` tag on each object a step makes, and one handler.
 [`core/contract`](../blender_tools/core/contract.py) names each step's keys and
 roles, so any extension can clear a later step without importing it. A step that
-touches an object of the user's also names the Fluid modifiers it adds and the
-mark it leaves on an object it hid from the render. Clearing frees a removed
-fluid domain's cache and the rigid body bake.
+touches an object of the user's also names the modifiers it adds, Fluid or
+`Drape Collider`, and the mark it leaves on an object it hid from the render.
+Clearing frees a removed fluid domain's cache and the rigid body bake.
 
 - A new solve clears every step after it (`contract.AFTER_SOLVE`), the
   simulations included.
@@ -580,6 +581,27 @@ extension keeps its settings in `Scene.tracksolve_liquid`.
    An empty domain evaluates to its own 8-vertex box, so that box counts as no
    liquid. Mantaflow drops a sheet thinner than a voxel, so a spread pour
    disappears and the report warns with the frame it was last seen on.
+
+## Drape
+
+[`drape`](../blender_tools/simulate/drape.py) drops a square sheet over a point
+clicked on the surface or over a mesh, and bakes it with the "Cloth Dynamics
+(Experimental)" and "Collider" node groups Blender ships in its dynamics assets.
+The Drape over Footage extension keeps its settings in `Scene.tracksolve_drape`.
+
+1. The asset file links a few of its nested groups from Blender's other asset
+   files. Drape makes them local, because a linked group cannot carry the role
+   tag, and tags every group the append added.
+2. A plane at the surface's height reaches twice the sheet's size around it,
+   hidden from the render, as the floor. The floor, the proxies, the holdouts,
+   the dropped bodies and the draped mesh get a `Drape Collider` modifier and go
+   in the collection the cloth reads its effectors from.
+3. The sheet is a grid of `cell`-sized squares at `above` over the point or the
+   mesh's top on the first frame. Its simulation bake is packed into the
+   `.blend`.
+4. The report reads the last two frames for the cloth's top, low, spread and
+   fastest vertex. Clear Drape and a new solve remove the cloth, the floor, the
+   groups and the collider modifiers, and leave the set's objects in place.
 
 ## Light
 

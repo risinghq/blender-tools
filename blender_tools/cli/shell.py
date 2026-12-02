@@ -1,5 +1,5 @@
 """bin/surface, bin/scale, bin/proxy, bin/holdout, bin/light, bin/drop,
-bin/smoke, bin/sand, bin/liquid, bin/preview, bin/render, bin/lens and
+bin/smoke, bin/sand, bin/liquid, bin/drape, bin/preview, bin/render, bin/lens and
 bin/export: the steps after the solve, run in headless Blender on the .blend
 bin/track wrote. Plain Python, no bpy."""
 
@@ -10,7 +10,7 @@ from ..core import job as jobs
 from ..core.runner import binary, host_path
 from ..lightmatch.references import REFERENCES
 from ..setbuild.lengths import PRESETS, RECTANGLES
-from ..simulate.presets import DROP, LIQUID, SAND, SMOKE
+from ..simulate.presets import DRAPE, DROP, LIQUID, SAND, SMOKE
 from . import fleet_render
 
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
@@ -43,11 +43,19 @@ LIQUID_DEFAULTS = {
     "voxel": (0.01, "the simulation's cell size"),
     "around": (0.4, "the domain's reach beyond the source's path at the sides"),
 }
+DRAPE_DEFAULTS = {
+    "size": (0.6, "the square sheet's side in the scene's units"),
+    "above": (0.3, "the sheet's starting height above the point or the object's top"),
+    "cell": (0.01, "the sheet's cell size"),
+    "bend": (0.0, "how easily the sheet folds, from 0 to 1"),
+    "friction": (0.5, "how much the sheet holds on to what it lands on"),
+}
 STEP_PRESETS = {
     "drop": DROP,
     "smoke": SMOKE,
     "sand": SAND,
     "liquid": LIQUID,
+    "drape": DRAPE,
     "light": REFERENCES,
 }
 
@@ -316,6 +324,25 @@ def _liquid(parser):
     for key, (value, text) in LIQUID_DEFAULTS.items():
         parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
     _preset_flag(parser, LIQUID, "set the values this preset names")
+
+
+def _drape(parser):
+    parser.description = (
+        "Drop a square sheet of cloth from above a point clicked on the surface or over "
+        "an object, bake it with the surface, proxies, holdouts and dropped bodies as "
+        "colliders, and set the render up to lay it over the footage."
+    )
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--at",
+        nargs=2,
+        metavar=("F", "X,Y"),
+        help="a frame and a point on the surface in pixels from the frame's top left",
+    )
+    source.add_argument("--object", metavar="NAME", help="drape the cloth over this mesh")
+    for key, (value, text) in DRAPE_DEFAULTS.items():
+        parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
+    _preset_flag(parser, DRAPE, "set the values this preset names")
 
 
 def _source_error(args, key):
@@ -606,6 +633,7 @@ STEPS = {
     "smoke": (_smoke, ("report", "-smoke.json")),
     "sand": (_sand, ("report", "-sand.json")),
     "liquid": (_liquid, ("report", "-liquid.json")),
+    "drape": (_drape, ("report", "-drape.json")),
     "preview": (
         _preview,
         ("report", "-preview.json"),
@@ -673,8 +701,8 @@ def arguments(name, argv):
         error = _drop_source(args)
         if error:
             parser.error(error)
-    if name in ("smoke", "sand", "liquid"):
-        error = _source_error(args, "emitter" if name == "smoke" else "source")
+    if name in ("smoke", "sand", "liquid", "drape"):
+        error = _source_error(args, {"smoke": "emitter", "drape": "over"}.get(name, "source"))
         if error:
             parser.error(error)
     if name == "light":

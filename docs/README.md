@@ -10,12 +10,13 @@ Read the pages in the order a shot goes through them.
 6. [Add smoke or fire](smoke.md): Smoke over Footage
 7. [Pour sand](sand.md): Sand over Footage
 8. [Pour water](liquid.md): Liquid over Footage
-9. [Pin an image to a flat thing](planar.md): Planar Insert
-10. [Render over the footage](render.md)
-11. [Export the lens and the camera](lens.md)
-12. [Reports](reports.md): the keys of every JSON report
-13. [Architecture](architecture.md): the code map
-14. [Development](development.md)
+9. [Drop cloth](drape.md): Drape over Footage
+10. [Pin an image to a flat thing](planar.md): Planar Insert
+11. [Render over the footage](render.md)
+12. [Export the lens and the camera](lens.md)
+13. [Reports](reports.md): the keys of every JSON report
+14. [Architecture](architecture.md): the code map
+15. [Development](development.md)
 
 Each `bin/` command after `bin/track` takes the `.blend` that `bin/track` wrote.
 A command that changes it does so in place and writes a JSON report beside it,

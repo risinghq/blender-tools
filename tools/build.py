@@ -40,6 +40,7 @@ ADDONS = {
     "smoke": ["core", "simulate", "platecomp"],
     "sand": ["core", "simulate", "platecomp"],
     "liquid": ["core", "simulate", "platecomp"],
+    "drape": ["core", "simulate", "platecomp"],
 }
 WHEELS = {"sand": ["warp-lang", "newton"]}
 # Blender's platform names, keyed by the operating system a wheel's

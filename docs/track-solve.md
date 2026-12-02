@@ -44,8 +44,8 @@ report, with the rolling shutter readout and the focal range, and the plate's
 rate, device and metadata focal for a plate. The scene gets the same camera as
 the `.blend` above. Blender does not save the file for you. On a solved clip,
 Track and Solve asks first. A new solve replaces the tracks and camera, and
-clears the surface, scale, proxies, holdouts, light, drop, smoke, sand and
-liquid built on them. An object you filled with sand or liquid shows in the
+clears the surface, scale, proxies, holdouts, light, drop, smoke, sand, liquid
+and cloth built on them. An object you filled with sand or liquid shows in the
 render again and loses its flow.
 
 ## Options

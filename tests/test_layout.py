@@ -305,7 +305,33 @@ def test_liquid_poured_over_a_clicked_point_stops_and_drains_away(ground):
     assert blend.with_name("liquid-liquid").is_dir()
 
 
-def test_a_new_solve_clears_smoke_sand_and_liquid_and_gives_back_the_filled_objects(ground):
+def test_cloth_dropped_over_a_clicked_point_and_over_an_object_comes_to_rest_on_them(ground):
+    blend, _ = oriented(ground, "drape")
+    truth = json.loads(ground[1].read_text())
+    click = ",".join(f"{v:.3f}" for v in true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0])
+
+    report = done("drape", blend, "--at", 1, click, "--preset", "draft")
+
+    assert report["source"]["clicked"] is True, report["source"]
+    assert report["cloth"]["cell"] == 0.02
+    rest = report["rest"]
+    # Dropped flat from 0.3, the sheet lies flat on the floor by the last frame.
+    assert rest["low"] > -0.02 and rest["top"] < 0.05, rest
+    assert report["warning"] is None, report["warning"]
+
+    steps(blend, ["own_cube", "Box", [0.3, 0.0], CUBE])
+    report = done("drape", blend, "--object", "Box", "--preset", "draft")
+
+    rest = report["rest"]
+    assert "Box" in report["colliders"], report["colliders"]
+    # A 0.6 sheet over a 0.3 cube rests on its top and hangs 0.15 down
+    # each side, so it narrows from 0.6 and stays off the floor.
+    assert CUBE - 0.02 < rest["top"] < CUBE + 0.05, rest
+    assert 0.05 < rest["low"] < CUBE - 0.1, rest
+    assert max(rest["spread"]) < 0.58, rest
+
+
+def test_a_new_solve_clears_the_simulations_and_gives_back_the_filled_objects(ground):
     blend, _ = oriented(ground, "resolve")
     truth = json.loads(ground[1].read_text())
     click = ",".join(f"{v:.3f}" for v in true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0])
@@ -313,17 +339,19 @@ def test_a_new_solve_clears_smoke_sand_and_liquid_and_gives_back_the_filled_obje
     done("smoke", blend, "--at", 1, click, "--preset", "draft", "--voxel", 0.04)
     done("sand", blend, "--object", "Box", "--preset", "draft")
     done("liquid", blend, "--object", "Jug", "--preset", "draft", "--seconds", 0.5)
+    done("drape", blend, "--object", "Jug", "--preset", "draft")
     caches = [blend.with_name(f"resolve-{kind}") for kind in ("smoke", "liquid")]
     before = steps(blend, ["leftovers"])[0]["result"]
     assert {"Jug", "Box"} <= set(before["hidden"]), before
-    assert "Jug" in before["fluid"] and len(before["keys"]) == 3, before
+    assert "Jug" in before["fluid"] and len(before["keys"]) == 4, before
+    assert "Jug" in before["drape"] and before["untagged"] == [], before
     assert all(list(c.rglob("*.vdb")) for c in caches)
 
     cleared, left = (s["result"] for s in steps(blend, ["clear"], ["leftovers"]))
 
     assert cleared is True
     assert left["blocks"] == [] and left["keys"] == [], left
-    assert left["fluid"] == [], left
+    assert left["fluid"] == [] and left["drape"] == [], left
     assert not {"Jug", "Box"} & set(left["hidden"]), left
     assert not any(list(c.rglob("*.vdb")) for c in caches)
 

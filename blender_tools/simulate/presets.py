@@ -1,8 +1,7 @@
-"""Named drop, smoke and sand settings. bin/drop, bin/smoke and bin/sand take
-them as --preset, and the Drop, Smoke and Sand tabs list them in the panel's
-header. A
-preset sets only the values it names, keyed as the shell flags are. Plain
-Python, no bpy."""
+"""Named drop, smoke, sand, liquid and drape settings. The bin command of each
+takes them as --preset, and its tab lists them in the panel's header. A preset
+sets only the values it names, keyed as the shell flags are. Plain Python, no
+bpy."""
 
 DROP = {
     "dice": ("Dice", "Five cubes of 16 mm, the common die", {"count": 5, "size": 0.016}),
@@ -48,4 +47,13 @@ LIQUID = {
         {"voxel": 0.02},
     ),
     "final": ("Final", "Cells of 0.01", {"voxel": 0.01}),
+}
+
+DRAPE = {
+    "draft": (
+        "Draft",
+        "Cells of 0.02: a quarter of the vertices, to try a drape",
+        {"cell": 0.02},
+    ),
+    "final": ("Final", "Cells of 0.01", {"cell": 0.01}),
 }

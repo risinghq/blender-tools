@@ -50,11 +50,12 @@ from ..setbuild.surface import (
     set_scale,
     set_surface,
 )
+from ..simulate.drape import add_drape
 from ..simulate.drop import drop_objects
 from ..simulate.liquid import add_liquid
 from ..simulate.sand import add_sand
 from ..simulate.smoke import add_smoke
-from ..simulate.summary import drop_lines, liquid_lines, sand_lines, smoke_lines
+from ..simulate.summary import drape_lines, drop_lines, liquid_lines, sand_lines, smoke_lines
 
 
 def _solved():
@@ -317,6 +318,29 @@ def liquid(job):
     return report
 
 
+def drape(job):
+    scene, clip = _solved()
+    at = None
+    if job.get("at"):
+        frame, point = job["at"]
+        at = (frame, _bottom_left(clip, [point])[0])
+    report = add_drape(
+        scene,
+        clip,
+        at,
+        job.get("over"),
+        job["size"],
+        job["above"],
+        job["cell"],
+        job["bend"],
+        job["friction"],
+    )
+    for line in drape_lines(report):
+        say(line)
+    save_blend(bpy.data.filepath)
+    return report
+
+
 def lens(job):
     _, clip = _solved()
     report = write_lens(clip, job)
@@ -441,6 +465,7 @@ COMMANDS = {
     "smoke": smoke,
     "sand": sand,
     "liquid": liquid,
+    "drape": drape,
     "preview": preview_step,
     "render": render_step,
     "render_plan": render_plan,

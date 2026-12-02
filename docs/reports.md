@@ -265,6 +265,20 @@ time.
 | `colliders` | The walls, holdouts and dropped bodies the liquid meets. The domain's floor is the surface.                                                                                                                |
 | `liquid`    | On the last frame that holds liquid, its `frame`, the `top` and `low` heights, its `spread` in x and y, and the domain sides it `reaches` of `top`, `left`, `right`, `front` and `back`; `null` with none. |
 
+## Drape report
+
+`bin/drape` writes `clip-drape.json`, in its `units`. `warning` says when the
+scene has no scale, when the cloth fell more than a cell under the surface, or
+when a vertex still moves faster than 0.05 units a second on the last frame.
+`frames` is the first and last frame of the bake and `bake_seconds` its time.
+
+| Key         | Meaning                                                                                                     |
+| ----------- | ----------------------------------------------------------------------------------------------------------- |
+| `source`    | The object's `name`, or "a clicked point", and whether it was `clicked`.                                    |
+| `cloth`     | The sheet's `size`, its `cell`, its count of `vertices` and the `centre` it starts from.                    |
+| `colliders` | The proxies, holdouts, dropped bodies and the draped object the cloth meets, besides the surface.           |
+| `rest`      | On the last `frame`, the cloth's `top` and `low` heights, its `spread` in x and y, and its fastest `speed`. |
+
 ## Render report
 
 `bin/render` writes `clip-render.json` in its output folder. `frames` is the

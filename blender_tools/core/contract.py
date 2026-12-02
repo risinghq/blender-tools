@@ -13,6 +13,9 @@ from dataclasses import dataclass
 import bpy
 
 from .scene import (
+    DRAPE,
+    DRAPE_COLLIDER,
+    DRAPE_KEY,
     DROP_KEY,
     DROPPED,
     DROPPED_BEFORE,
@@ -51,7 +54,7 @@ from .scene import (
 class Step:
     keys: tuple
     roles: tuple
-    # Fluid modifiers the step puts on objects it did not make.
+    # Names of the modifiers the step puts on objects it did not make.
     modifiers: tuple = ()
     # Marks on objects the step hid from the render.
     hidden: tuple = ()
@@ -69,8 +72,9 @@ LIQUID = Step(
     modifiers=(LIQUID_FLOW,),
     hidden=(LIQUID_SOURCE,),
 )
+DRAPE_STEP = Step((DRAPE_KEY,), (DRAPE,), modifiers=(DRAPE_COLLIDER,))
 # A new solve makes every step after it wrong.
-AFTER_SOLVE = (SETUP, LAYOUT, LIGHT_STEP, DROP, SMOKE, SAND_STEP, LIQUID)
+AFTER_SOLVE = (SETUP, LAYOUT, LIGHT_STEP, DROP, SMOKE, SAND_STEP, LIQUID, DRAPE_STEP)
 
 # Removed with the step whatever uses them.
 OWNED = ("objects", "collections", "worlds", "images", "actions", "node_groups")
@@ -83,8 +87,8 @@ def _tagged(kinds, roles):
     return [b for kind in kinds for b in getattr(bpy.data, kind) if b.get(ROLE_KEY) in roles]
 
 
-def _fluid(obj, names):
-    return [m for m in obj.modifiers if m.type == "FLUID" and m.name in names]
+def _added(obj, names):
+    return [m for m in obj.modifiers if m.name in names]
 
 
 def _free_bake(scene):
@@ -109,7 +113,7 @@ def _drop_colliders():
     if any(m.type == "FLUID" and m.fluid_type == "DOMAIN" for o in objects for m in o.modifiers):
         return
     for obj in objects:
-        for modifier in _fluid(obj, (FLUID_COLLIDER,)):
+        for modifier in _added(obj, (FLUID_COLLIDER,)):
             obj.modifiers.remove(modifier)
 
 
@@ -117,14 +121,14 @@ def clear(scene, *steps):
     """Remove what steps stored and made, and say whether there was any.
     A removed rigid body frees the bake, as the bake would replay it, and
     sends the scene to its first frame. A removed fluid domain frees its
-    cache. An object of the user's loses the flows the steps put on it and
+    cache. An object of the user's loses the modifiers the steps put on it and
     shows in the render again."""
     keys = [k for s in steps for k in s.keys]
     roles = {r for s in steps for r in s.roles}
     modifiers = [m for s in steps for m in s.modifiers]
     marks = [m for s in steps for m in s.hidden]
     owned = _tagged(OWNED, roles)
-    flowing = [o for o in bpy.data.objects if _fluid(o, modifiers)]
+    flowing = [o for o in bpy.data.objects if _added(o, modifiers)]
     hidden = [o for o in bpy.data.objects if any(m in o for m in marks)]
     if not (owned or flowing or hidden or _tagged(SHARED, roles) or any(k in scene for k in keys)):
         return False
@@ -133,7 +137,7 @@ def clear(scene, *steps):
         _free_bake(scene)
     _free_domains(b for b in owned if isinstance(b, bpy.types.Object))
     for obj in flowing:
-        for modifier in _fluid(obj, modifiers):
+        for modifier in _added(obj, modifiers):
             obj.modifiers.remove(modifier)
     for obj in hidden:
         obj.hide_render = False

@@ -26,6 +26,7 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
         "smoke",
         "sand",
         "liquid",
+        "drape",
     )
     for addon in addons:
         assert f"installed blender_tools.{addon} {version}" in first.stdout

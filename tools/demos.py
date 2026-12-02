@@ -37,6 +37,7 @@ DEMOS = {
     "smoke": ("solve", "ground", "set"),
     "sand": ("solve", "ground", "set"),
     "liquid": ("solve", "ground", "set"),
+    "drape": ("solve", "ground", "set"),
 }
 # Two of the truth's boxes that frame 1 shows. The floor under their centres
 # gives the scale's two points.

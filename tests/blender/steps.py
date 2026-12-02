@@ -22,7 +22,7 @@ meshes' volumes. "legacy" drops a body the
 way bin/drop did when its role was "cube", and "roles" counts the
 objects, meshes, materials and collections of each role. "own_cube" adds
 an object of the user's and saves in place, and "leftovers" lists what
-Smoke, Sand and Liquid left behind.
+Smoke, Sand, Liquid and Drape left behind.
 """
 
 import json
@@ -40,6 +40,7 @@ from blender_tools.core import contract  # noqa: E402
 from blender_tools.core.footage import SRGB, Frames  # noqa: E402
 from blender_tools.core.lens_maps import clip_lens  # noqa: E402
 from blender_tools.core.scene import (  # noqa: E402
+    DRAPE_COLLIDER,
     DROP_KEY,
     DROPPED,
     DROPPED_BEFORE,
@@ -176,17 +177,22 @@ def own_cube(scene, clip, name, point, size):
 
 
 def leftovers(scene, clip):
-    """What Smoke, Sand and Liquid left in the file: blocks with their
-    roles, their keys, Fluid modifiers, and objects hidden from the render."""
-    roles = {r for s in (contract.SMOKE, contract.SAND_STEP, contract.LIQUID) for r in s.roles}
-    keys = [k for s in (contract.SMOKE, contract.SAND_STEP, contract.LIQUID) for k in s.keys]
-    kinds = ("objects", "meshes", "materials", "node_groups", "actions")
+    """What Smoke, Sand, Liquid and Drape left in the file: blocks with
+    their roles, their keys, Fluid and Drape Collider modifiers, and objects
+    hidden from the render."""
+    made = (contract.SMOKE, contract.SAND_STEP, contract.LIQUID, contract.DRAPE_STEP)
+    roles = {r for s in made for r in s.roles}
+    keys = [k for s in made for k in s.keys]
+    kinds = ("objects", "meshes", "materials", "node_groups", "actions", "collections")
     return {
         "blocks": [
             b.name for kind in kinds for b in getattr(bpy.data, kind) if b.get(ROLE_KEY) in roles
         ],
         "keys": [k for k in keys if k in scene],
         "fluid": [o.name for o in bpy.data.objects for m in o.modifiers if m.type == "FLUID"],
+        "drape": [o.name for o in bpy.data.objects if DRAPE_COLLIDER in o.modifiers],
+        # Blender's cloth assets nest groups that a clear must not strand.
+        "untagged": sorted(g.name for g in bpy.data.node_groups if ROLE_KEY not in g),
         "hidden": [o.name for o in bpy.data.objects if o.hide_render],
     }
 

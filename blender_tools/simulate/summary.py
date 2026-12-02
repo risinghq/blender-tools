@@ -1,5 +1,5 @@
-"""Short lines that state a drop's, a smoke, sand or liquid bake's result. Plain Python,
-no bpy."""
+"""Short lines that state a drop's, a smoke, sand, liquid or cloth bake's result. Plain
+Python, no bpy."""
 
 from ..core.lines import number, unit
 
@@ -86,4 +86,23 @@ def liquid_lines(liquid):
         )
     if liquid["warning"]:
         lines.append(f"Warning: {liquid['warning']}")
+    return lines
+
+
+def drape_lines(drape):
+    u = unit(drape)
+    source = drape["source"]
+    cloth = drape["cloth"]
+    rest = drape["rest"]
+    over = "a clicked point" if source["clicked"] else source["name"]
+    spread = " x ".join(number(v) for v in rest["spread"])
+    lines = [
+        f"Cloth of {number(cloth['size'])} {u} over {over}, cells of "
+        f"{number(cloth['cell'])} {u}, {cloth['vertices']} vertices",
+        f"{len(drape['colliders'])} colliders besides the surface, "
+        f"baked in {drape['bake_seconds']:.0f} s",
+        f"On frame {rest['frame']} it spreads {spread} {u}, its top at {number(rest['top'])} {u}",
+    ]
+    if drape["warning"]:
+        lines.append(f"Warning: {drape['warning']}")
     return lines

@@ -116,6 +116,7 @@ def test_a_render_over_hosts_matches_one_here_and_survives_a_failing_host(ground
     [
         pytest.param("sand", (), 20, id="sand reads its PLY cache through Format String"),
         pytest.param("liquid", ("--seconds", 0.5), 6, id="liquid with particles in the .blend"),
+        pytest.param("drape", (), 12, id="drape with its bake packed in the .blend"),
     ],
 )
 def test_a_simulation_renders_on_a_host_from_the_cache_it_was_sent(

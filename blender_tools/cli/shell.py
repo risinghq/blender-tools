@@ -205,6 +205,20 @@ def _drop(parser):
         metavar="MIN,MAX",
         help="scale each body by a random factor in this range (default 1,1)",
     )
+    parser.add_argument(
+        "--pieces",
+        type=int,
+        default=1,
+        metavar="N",
+        help="break each body into N pieces glued together that come apart on impact "
+        "(default 1, whole); the body must be a closed mesh",
+    )
+    parser.add_argument(
+        "--strength",
+        type=float,
+        default=300.0,
+        help="how hard the glue holds: 1 breaks under the body's own weight (default 300)",
+    )
     _preset_flag(parser, DROP, "set the values this preset names")
 
 

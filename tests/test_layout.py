@@ -211,6 +211,24 @@ def test_a_collection_from_another_file_drops_with_a_shape_for_each_geometry(gro
         assert body["collision_shape"] == shapes[body["prototype"]], body
 
 
+def test_a_shattered_cube_keeps_its_volume_and_breaks_some_glue_on_landing(ground):
+    blend, _ = oriented(ground, "shatter")
+    report = done("drop", blend, "--preset", "shatter")
+
+    pieces = report["cubes"]
+    glue = report["glue"]
+    assert len(pieces) == 20 and {p["body"] for p in pieces} == {1}
+    assert 0 < glue["broken"] < glue["joints"], glue
+    for piece in pieces:
+        assert piece["lowest"] >= -0.02 * 0.2, piece
+    total = steps(blend, ["volume"])[0]["result"]
+    assert total == pytest.approx(0.2**3, rel=1e-3)
+
+    whole = done("drop", blend, "--count", 2)
+    assert whole["glue"] is None and len(whole["cubes"]) == 2
+    assert steps(blend, ["volume"])[0]["result"] == pytest.approx(2 * 0.1**3, rel=1e-3)
+
+
 def test_rerunning_drop_replaces_legacy_cubes(ground):
     blend, _ = oriented(ground, "legacy-source")
     legacy = Path(steps(blend, ["legacy", "legacy"])[0]["result"])
@@ -280,6 +298,8 @@ def test_smoke_from_a_clicked_point_on_the_floor_rises(ground):
                     {"source": {"collection": "Mix", "from": "/no/such.blend"}},
                 ],
                 ["objects", 2, 0.1, 0.5, 1, {"tilt": 200}],
+                ["objects", 2, 0.1, 0.5, 1, {"pieces": 0}],
+                ["objects", 2, 0.1, 0.5, 1, {"pieces": 4, "strength": -1}],
             ],
             [
                 "pick planes from 1 to",
@@ -294,6 +314,8 @@ def test_smoke_from_a_clicked_point_on_the_floor_rises(ground):
                 "the file has no object named Nothing",
                 "no file at /no/such.blend",
                 "the tilt range is from 0 to 180 degrees",
+                "break each body into 1 to 200 pieces",
+                "the glue's strength cannot be below 0",
             ],
         ),
     ],

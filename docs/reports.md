@@ -205,16 +205,17 @@ fitted light's keys.
 ## Drop report
 
 `bin/drop` writes `clip-drop.json`, in its `units`. `warning` says when the
-scene has no scale. `count`, `size`, `height`, `seed`, `tilt`, `spin` and
-`scale` are the options it ran with, and `frames` the first and last frame of
-the bake. `resting` counts the bodies at rest on the last frame: still, and not
-sunk through the surface.
+scene has no scale. `count`, `size`, `height`, `seed`, `tilt`, `spin`, `scale`,
+`pieces` and `strength` are the options it ran with, and `frames` the first and
+last frame of the bake. `resting` counts the bodies, or the pieces, at rest on
+the last frame: still, and not sunk through the surface.
 
-| Key         | Meaning                                                                                                                                                                                                                            |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source`    | What was dropped: `kind` `cubes`, `object` or `collection`, its `name`, the file it came `from` or `null`, and `prototypes`, each source object's `name`, `collision_shape` and `size`.                                            |
-| `colliders` | The surface, walls and holdouts the bodies fell among, each with its `collision_shape`.                                                                                                                                            |
-| `cubes`     | Each body: its `name`, `prototype`, `scale`, `collision_shape`, `start` and `rotation` (a quaternion) on the first frame, `rest`, where it is on the last frame, `lowest`, its lowest point's height, and whether it is `resting`. |
+| Key         | Meaning                                                                                                                                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`    | What was dropped: `kind` `cubes`, `object` or `collection`, its `name`, the file it came `from` or `null`, and `prototypes`, each source object's `name`, `collision_shape` and `size`.                                                                                               |
+| `colliders` | The surface, walls and holdouts the bodies fell among, each with its `collision_shape`.                                                                                                                                                                                               |
+| `cubes`     | Each body or piece: its `name`, `prototype`, `scale`, `collision_shape`, `start` and `rotation` (a quaternion) on the first frame, `rest`, where it is on the last frame, `lowest`, its lowest point's height, whether it is `resting`, and the `body` it belongs to, counted from 1. |
+| `glue`      | With `pieces` above 1, the glue `joints` between touching pieces and how many are `broken` on the last frame. `null` otherwise.                                                                                                                                                       |
 
 ## Smoke report
 

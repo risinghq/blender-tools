@@ -15,6 +15,11 @@ DROP = {
         "Start each body at any angle, scaled from 0.8 to 1.25",
         {"tilt": 180.0, "spin": 360.0, "scale": (0.8, 1.25)},
     ),
+    "shatter": (
+        "Shatter",
+        "One body of 0.2 in 20 glued pieces that break apart on landing",
+        {"count": 1, "size": 0.2, "pieces": 20, "strength": 300.0},
+    ),
 }
 
 SMOKE = {

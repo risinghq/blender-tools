@@ -29,14 +29,53 @@ def _owners():
             if modifier.type == "FLUID" and modifier.fluid_type == "DOMAIN":
                 path = f'modifiers["{modifier.name}"].domain_settings.cache_directory'
                 yield obj, path, "folder"
+    for tree in bpy.data.node_groups:
+        for node in tree.nodes:
+            if node.bl_idname.startswith("GeometryNodeImport"):
+                yield from _import_path(tree, node.inputs["Path"])
+
+
+def _import_path(tree, socket):
+    """The owner of a Geometry Nodes import's path: the socket's own value,
+    or the Format of a Format String that builds a per-frame name in one
+    folder, so the whole folder goes."""
+    if not socket.is_linked:
+        yield tree, f"{socket.path_from_id()}.default_value", "file"
+        return
+    source = socket.links[0].from_node
+    if source.bl_idname == "FunctionNodeFormatString":
+        yield tree, f"{source.inputs['Format'].path_from_id()}.default_value", "member"
 
 
 def _collection(id_data):
+    if isinstance(id_data, bpy.types.NodeTree):
+        return "node_groups"
     return {
         bpy.types.MovieClip: "movieclips",
         bpy.types.Image: "images",
         bpy.types.Object: "objects",
     }[type(id_data)]
+
+
+def _point_caches(obj):
+    for system in obj.particle_systems:
+        yield system.point_cache
+    for modifier in obj.modifiers:
+        cache = getattr(modifier, "point_cache", None)
+        if cache is not None:
+            yield cache
+
+
+def _unread(id_data):
+    """The path file_path_map names for id_data that it never reads: a
+    point cache's default disk folder, listed even when every cache of the
+    object keeps its frames in the .blend, as a liquid domain's particles
+    do."""
+    if not isinstance(id_data, bpy.types.Object):
+        return set()
+    if any(cache.use_disk_cache for cache in _point_caches(id_data)):
+        return set()
+    return {f"//blendcache_{Path(bpy.data.filepath).stem}/"}
 
 
 def external():
@@ -67,7 +106,7 @@ def external():
             }
         )
     for id_data, paths in bpy.data.file_path_map(include_libraries=True).items():
-        for raw in paths:
+        for raw in paths - _unread(id_data):
             if (id_data, raw) not in covered:
                 raise ValueError(f"{id_data.name} reads {raw}, which cannot be sent")
     return entries
@@ -84,7 +123,7 @@ def apply(entries, copies):
         owner = id_data.path_resolve(holder) if holder else id_data
         setattr(owner, attribute, str(target))
     for id_data, paths in bpy.data.file_path_map(include_libraries=True).items():
-        for raw in paths:
+        for raw in paths - _unread(id_data):
             absolute = bpy.path.abspath(raw, library=id_data.library)
             if not os.path.exists(absolute):
                 raise ValueError(f"{id_data.name} reads {absolute}, which is missing here")

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import BLENDER_TIMEOUT, ROOT, blender_binary, done, oriented
+from conftest import BLENDER_TIMEOUT, ROOT, blender_binary, done, oriented, true_pixels
 
 from blender_tools.core import farm
 
@@ -109,3 +109,27 @@ def test_a_render_over_hosts_matches_one_here_and_survives_a_failing_host(ground
     out = _render(env, blend, *common, "--hosts", "flaky", "--out", tmp_path / "none")
     assert out.returncode == 1, out.stdout + out.stderr
     assert "every host stopped with frame 1, frame 2, frame 3, frame 4 left" in out.stderr
+
+
+@pytest.mark.parametrize(
+    ("step", "args", "frame"),
+    [
+        pytest.param("sand", (), 20, id="sand reads its PLY cache through Format String"),
+        pytest.param("liquid", ("--seconds", 0.5), 6, id="liquid with particles in the .blend"),
+    ],
+)
+def test_a_simulation_renders_on_a_host_from_the_cache_it_was_sent(
+    ground, tmp_path, step, args, frame
+):
+    blend, _ = oriented(ground, step)
+    click = true_pixels(json.loads(ground[1].read_text()), 1, [[-0.1, 2.0, 0.0]])[0]
+    at = ",".join(f"{v:.3f}" for v in click)
+    done(step, blend, "--at", 1, at, "--preset", "draft", *args)
+    common = ("--frames", frame, frame, "--samples", 2, "--percentage", 25)
+    done("render", blend, *common, "--out", blend.parent)
+
+    out = _render(_fleet(tmp_path), blend, *common, "--hosts", "a", "--out", tmp_path / "farm")
+    assert out.returncode == 0, out.stdout + out.stderr
+    name = f"{frame:04}.png"
+    here = blend.with_name(f"{step}-comp") / name
+    assert _pixels(tmp_path / f"farm/{step}-comp" / name) == _pixels(here)

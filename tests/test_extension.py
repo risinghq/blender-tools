@@ -17,7 +17,16 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     first = subprocess.run(install, capture_output=True, text=True, env=env)
     again = subprocess.run(install, capture_output=True, text=True, env=env)
     assert first.returncode == again.returncode == 0, first.stderr + again.stderr
-    addons = ("track_solve", "set_from_footage", "light_match", "drop", "planar_insert", "sand")
+    addons = (
+        "track_solve",
+        "set_from_footage",
+        "light_match",
+        "drop",
+        "planar_insert",
+        "smoke",
+        "sand",
+        "liquid",
+    )
     for addon in addons:
         assert f"installed blender_tools.{addon} {version}" in first.stdout
         assert f"blender_tools.{addon} {version} is up to date" in again.stdout

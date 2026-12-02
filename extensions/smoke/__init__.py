@@ -29,63 +29,20 @@ def _bake(context, at=None, source=None):
     return smoke_lines(report)
 
 
-class SMOKE_OT_click_emitter(bpy.types.Operator):
+class SMOKE_OT_click_emitter(panel.ClickPoint, bpy.types.Operator):
     """Click a point on the surface; smoke rises from it, baked around the proxies and holdouts"""
 
     bl_idname = "smoke.click_emitter"
     bl_label = "Click Emitter"
-    bl_options = {"REGISTER", "UNDO"}
-
-    frame: bpy.props.IntProperty(
-        name="Frame", description="The clip frame the click is on", options={"SKIP_SAVE"}
-    )
-    point: bpy.props.FloatVectorProperty(
-        name="Point",
-        description="The click in pixels from the bottom left",
-        size=2,
-        options={"SKIP_SAVE"},
-    )
+    prompt = "Smoke: click where it rises from the surface"
+    busy = "Smoke: baking"
 
     @classmethod
     def poll(cls, context):
         return panel.allowed(cls, _refusal(context))
 
-    def invoke(self, context, event):
-        self.area = context.area
-        self.region = next(r for r in self.area.regions if r.type == "WINDOW")
-        self.space = context.space_data
-        self.pivot = self.space.pivot_point
-        self.space.pivot_point = "CURSOR"
-        context.window_manager.modal_handler_add(self)
-        self.area.header_text_set("Smoke: click where it rises from the surface. Esc cancels")
-        return {"RUNNING_MODAL"}
-
-    def _over_footage(self, event):
-        r = self.region
-        return r.x <= event.mouse_x < r.x + r.width and r.y <= event.mouse_y < r.y + r.height
-
-    def _end(self, result):
-        self.space.pivot_point = self.pivot
-        self.area.header_text_set(None)
-        self.area.tag_redraw()
-        return result
-
-    def modal(self, context, event):
-        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
-            return self._end({"CANCELLED"})
-        if event.type != "LEFTMOUSE" or event.value != "PRESS" or not self._over_footage(event):
-            return {"PASS_THROUGH"}
-        with context.temp_override(area=self.area, region=self.region):
-            bpy.ops.clip.cursor_set("INVOKE_DEFAULT")
-        u, v = self.space.cursor_location
-        width, height = self.space.clip.size
-        self.frame = self.space.clip_user.frame_current
-        self.point = (u * width, v * height)
-        self.area.header_text_set("Smoke: baking")
-        return self._end(self.execute(context))
-
     def execute(self, context):
-        return panel.run(self, context, lambda: _bake(context, at=(self.frame, tuple(self.point))))
+        return panel.run(self, context, lambda: _bake(context, at=self.at()))
 
 
 class SMOKE_OT_from_object(bpy.types.Operator):

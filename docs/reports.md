@@ -250,6 +250,21 @@ scene has no scale or when grains fell through the surface. `voxel` and
 | `resting`       | How many grains are at rest on the last frame, slower than 0.05 units a second.                        |
 | `below_surface` | How many grains are more than one voxel under the surface on the last frame. Above 0 adds the warning. |
 
+## Liquid report
+
+`bin/liquid` writes `clip-liquid.json`, in its `units`. `warning` says when the
+scene has no scale, when no frame holds liquid, when the liquid is gone before
+the last frame, when it reaches a side of the domain, or when it sank under the
+surface. `frames` is the first and last frame of the bake and `bake_seconds` its
+time.
+
+| Key         | Meaning                                                                                                                                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source`    | The pour's or the filled object's `name`, whether it was `clicked`, and whether it `moves`.                                                                                                                |
+| `domain`    | Its `centre` and `size`, the `resolution` in voxels along its longest side, the `voxel` size and the `cache` folder, relative to the `.blend`.                                                             |
+| `colliders` | The walls, holdouts and dropped bodies the liquid meets. The domain's floor is the surface.                                                                                                                |
+| `liquid`    | On the last frame that holds liquid, its `frame`, the `top` and `low` heights, its `spread` in x and y, and the domain sides it `reaches` of `top`, `left`, `right`, `front` and `back`; `null` with none. |
+
 ## Render report
 
 `bin/render` writes `clip-render.json` in its output folder. `frames` is the

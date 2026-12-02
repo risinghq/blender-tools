@@ -283,6 +283,28 @@ def test_sand_poured_over_a_clicked_point_lands_on_the_floor_and_rests(ground):
     assert len(frames) == last - first + 1
 
 
+def test_liquid_poured_over_a_clicked_point_stops_and_drains_away(ground):
+    blend, _ = oriented(ground, "liquid")
+    truth = json.loads(ground[1].read_text())
+    click = true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0]
+
+    at = ",".join(f"{v:.3f}" for v in click)
+    report = done("liquid", blend, "--at", 1, at, "--preset", "draft", "--seconds", 0.5)
+
+    assert report["source"]["clicked"] is True, report["source"]
+    assert report["domain"]["voxel"] == 0.02
+    liquid = report["liquid"]
+    # The pour stops after 12 of the 60 frames, and the sheet it leaves on
+    # the floor thins out of the grid before the last frame. A stream still
+    # falling from the pour 0.3 up would reach over 0.2.
+    last = report["frames"][1]
+    assert 12 < liquid["frame"] < last, liquid
+    assert liquid["top"] < 0.1, liquid
+    assert liquid["low"] > -0.02, liquid
+    assert f"gone after frame {liquid['frame']}" in report["warning"], report["warning"]
+    assert blend.with_name("liquid-liquid").is_dir()
+
+
 @pytest.mark.parametrize(
     "surfaced, calls, refusals",
     [

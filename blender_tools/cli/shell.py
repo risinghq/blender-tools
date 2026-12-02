@@ -1,7 +1,7 @@
 """bin/surface, bin/scale, bin/proxy, bin/holdout, bin/light, bin/drop,
-bin/smoke, bin/sand, bin/preview, bin/render, bin/lens and bin/export: the steps after the
-solve, run in headless Blender on the .blend bin/track wrote. Plain Python, no
-bpy."""
+bin/smoke, bin/sand, bin/liquid, bin/preview, bin/render, bin/lens and
+bin/export: the steps after the solve, run in headless Blender on the .blend
+bin/track wrote. Plain Python, no bpy."""
 
 import argparse
 from pathlib import Path
@@ -10,7 +10,7 @@ from ..core import job as jobs
 from ..core.runner import binary, host_path
 from ..lightmatch.references import REFERENCES
 from ..setbuild.lengths import PRESETS, RECTANGLES
-from ..simulate.presets import DROP, SAND, SMOKE
+from ..simulate.presets import DROP, LIQUID, SAND, SMOKE
 from . import fleet_render
 
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
@@ -35,7 +35,21 @@ SAND_DEFAULTS = {
     "voxel": (0.02, "the simulation's cell size; each holds 27 grains"),
     "friction": (0.68, "the grains' friction, the tangent of the pile's slope"),
 }
-STEP_PRESETS = {"drop": DROP, "smoke": SMOKE, "sand": SAND, "light": REFERENCES}
+LIQUID_DEFAULTS = {
+    "radius": (0.03, "the clicked pour's radius in the scene's units"),
+    "above": (0.3, "the clicked pour's height above the surface"),
+    "speed": (1.0, "the clicked pour's downward speed per second"),
+    "seconds": (1.0, "how long the clicked pour runs"),
+    "voxel": (0.01, "the simulation's cell size"),
+    "around": (0.4, "the domain's reach beyond the source's path at the sides"),
+}
+STEP_PRESETS = {
+    "drop": DROP,
+    "smoke": SMOKE,
+    "sand": SAND,
+    "liquid": LIQUID,
+    "light": REFERENCES,
+}
 
 
 def _preset_flag(parser, presets, text):
@@ -283,6 +297,25 @@ def _sand(parser):
     for key, (value, text) in SAND_DEFAULTS.items():
         parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
     _preset_flag(parser, SAND, "set the values this preset names")
+
+
+def _liquid(parser):
+    parser.description = (
+        "Pour water from above a point clicked on the surface or fill an object with it, "
+        "bake it in a domain around the source with the surface, proxies, holdouts and "
+        "dropped bodies as colliders, and set the render up to lay it over the footage."
+    )
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--at",
+        nargs=2,
+        metavar=("F", "X,Y"),
+        help="a frame and a point on the surface in pixels from the frame's top left",
+    )
+    source.add_argument("--object", metavar="NAME", help="fill this closed mesh with water")
+    for key, (value, text) in LIQUID_DEFAULTS.items():
+        parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
+    _preset_flag(parser, LIQUID, "set the values this preset names")
 
 
 def _source_error(args, key):
@@ -572,6 +605,7 @@ STEPS = {
     "drop": (_drop, ("report", "-drop.json")),
     "smoke": (_smoke, ("report", "-smoke.json")),
     "sand": (_sand, ("report", "-sand.json")),
+    "liquid": (_liquid, ("report", "-liquid.json")),
     "preview": (
         _preview,
         ("report", "-preview.json"),
@@ -639,7 +673,7 @@ def arguments(name, argv):
         error = _drop_source(args)
         if error:
             parser.error(error)
-    if name in ("smoke", "sand"):
+    if name in ("smoke", "sand", "liquid"):
         error = _source_error(args, "emitter" if name == "smoke" else "source")
         if error:
             parser.error(error)

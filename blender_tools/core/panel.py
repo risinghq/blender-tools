@@ -1,9 +1,10 @@
 """What every extension's Movie Clip Editor panel shares: the open clip, poll
-refusals, running a step from an operator, presets, result rows and boxes, and
-the clicked corners drawn over the footage."""
+refusals, running a step from an operator, presets, a click on the footage,
+result rows and boxes, and the clicked corners drawn over the footage."""
 
 import textwrap
 
+import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
@@ -71,6 +72,64 @@ class PresetOperator:
             setattr(group, self.prefix + key, value)
         self.report({"INFO"}, f"{label} preset set")
         return {"FINISHED"}
+
+
+class ClickPoint:
+    """A modal operator that takes one click on the footage as its `frame`
+    and `point`, then runs execute. A subclass sets `prompt` and `busy`,
+    the editor header's text while it waits for the click and while
+    execute runs, and reads the click from `at()`."""
+
+    bl_options = {"REGISTER", "UNDO"}
+    prompt = ""
+    busy = ""
+
+    frame: bpy.props.IntProperty(
+        name="Frame", description="The clip frame the click is on", options={"SKIP_SAVE"}
+    )
+    point: bpy.props.FloatVectorProperty(
+        name="Point",
+        description="The click in pixels from the bottom left",
+        size=2,
+        options={"SKIP_SAVE"},
+    )
+
+    def at(self):
+        return self.frame, tuple(self.point)
+
+    def invoke(self, context, event):
+        self.area = context.area
+        self.region = next(r for r in self.area.regions if r.type == "WINDOW")
+        self.space = context.space_data
+        self.pivot = self.space.pivot_point
+        self.space.pivot_point = "CURSOR"
+        context.window_manager.modal_handler_add(self)
+        self.area.header_text_set(f"{self.prompt}. Esc cancels")
+        return {"RUNNING_MODAL"}
+
+    def _over_footage(self, event):
+        r = self.region
+        return r.x <= event.mouse_x < r.x + r.width and r.y <= event.mouse_y < r.y + r.height
+
+    def _end(self, result):
+        self.space.pivot_point = self.pivot
+        self.area.header_text_set(None)
+        self.area.tag_redraw()
+        return result
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+            return self._end({"CANCELLED"})
+        if event.type != "LEFTMOUSE" or event.value != "PRESS" or not self._over_footage(event):
+            return {"PASS_THROUGH"}
+        with context.temp_override(area=self.area, region=self.region):
+            bpy.ops.clip.cursor_set("INVOKE_DEFAULT")
+        u, v = self.space.cursor_location
+        width, height = self.space.clip.size
+        self.frame = self.space.clip_user.frame_current
+        self.point = (u * width, v * height)
+        self.area.header_text_set(self.busy)
+        return self._end(self.execute(context))
 
 
 def unit_label(scene):

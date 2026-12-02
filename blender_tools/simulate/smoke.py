@@ -1,42 +1,27 @@
 """Smoke over the footage: an emitter on the surface or an object of the
-scene, a Mantaflow gas domain at the scene's metric scale around it, the
-proxies, holdouts and dropped bodies as colliders, its bake, and the render
-that lays it over the plate.
+scene, a Mantaflow gas domain around it, the proxies, holdouts and dropped
+bodies as colliders, its bake, and the render that lays it over the plate."""
 
-Mantaflow simulates in the domain's size in metres, so a plume in a domain
-built at the scale's units rises as fast as a real one.
-"""
-
-import math
 import time
-from contextlib import chdir
-from pathlib import Path
 
-import bmesh
 import bpy
 import numpy as np
 
-from ..core import plane
 from ..core.lens_maps import clip_lens
 from ..core.scene import (
-    DROPPED,
-    HOLDOUT,
     METRES,
-    PROXY,
     SMOKE_DOMAIN,
     SMOKE_EMITTER,
     SMOKE_KEY,
     camera_matrices,
     cast_on_surface,
-    scene_matrix,
     solver_camera,
     store,
     tag,
-    tagged,
     units,
 )
 from ..platecomp.render import setup_render
-from . import placement
+from . import fluid, placement
 from .drop import NOT_PHYSICAL, drop_refusal
 
 KINDS = {"smoke": "SMOKE", "fire": "FIRE", "both": "BOTH"}
@@ -51,14 +36,12 @@ DEFAULTS = {
 }
 FLOW = "Smoke Flow"
 FLUID = "Smoke Domain"
-COLLIDER = "Smoke Collider"
 EMITTER_HEIGHT = 0.5
 # Quick Smoke's settings: its CFL number, as Blender's default of 2 lets a
 # fast plume tear, and emission from the mesh's surface out to one voxel.
 CFL = 4.0
 SURFACE_DISTANCE = 1.0
 NOISE_SCALE = 2
-MAX_RESOLUTION = 512
 # A voxel whose density stays under this reads as clear air.
 CLEAR = 0.01
 SMOKE_COLOUR = (0.8, 0.8, 0.8, 1.0)
@@ -79,57 +62,29 @@ def _check(kind, radius, voxel, around, above, density):
         raise ValueError("the domain reaches 0 or more around the emitter and above 0 over it")
 
 
-def _free(domain):
-    with bpy.context.temp_override(object=domain, active_object=domain):
-        bpy.ops.fluid.free_all()
-
-
 def clear_smoke(scene):
     """Remove the smoke's emitter, domain, cache and the modifiers it added,
     and nothing else."""
-    for domain in tagged(SMOKE_DOMAIN):
-        if domain.modifiers.get(FLUID):
-            _free(domain)
-    for obj in bpy.data.objects:
-        for name in (FLOW, COLLIDER):
-            modifier = obj.modifiers.get(name)
-            if modifier and modifier.type == "FLUID":
-                obj.modifiers.remove(modifier)
-    blocks = (bpy.data.objects, bpy.data.meshes, bpy.data.materials)
-    roles = (SMOKE_DOMAIN, SMOKE_EMITTER)
-    found = [b for kind in blocks for role in roles for b in tagged(role, kind)]
-    if found:
-        bpy.data.batch_remove(found)
+    fluid.clear(SMOKE_DOMAIN, SMOKE_EMITTER, FLOW)
     store(scene, SMOKE_KEY, None)
-
-
-def _cylinder(name, radius, height):
-    mesh = bpy.data.meshes.new(name)
-    bm = bmesh.new()
-    bmesh.ops.create_cone(
-        bm, cap_ends=True, segments=16, radius1=radius, radius2=radius, depth=height
-    )
-    bmesh.ops.translate(bm, vec=(0, 0, height / 2), verts=bm.verts)
-    bm.to_mesh(mesh)
-    bm.free()
-    return mesh
 
 
 def _clicked_emitter(scene, clip, frame, pixel, radius):
     """A disc of radius on the surface where pixel on frame, origin bottom
     left, meets it. Hidden from the render: it only marks where smoke
     comes from."""
-    hit = plane.transform(scene_matrix(scene), cast_on_surface(scene, clip, frame, [pixel]))[0]
-    mesh = tag(_cylinder("Smoke Emitter", radius, radius * EMITTER_HEIGHT), SMOKE_EMITTER)
+    x, y = fluid.surface_point(scene, clip, frame, pixel)
+    mesh = tag(fluid.cylinder("Smoke Emitter", radius, radius * EMITTER_HEIGHT), SMOKE_EMITTER)
     obj = tag(bpy.data.objects.new("Smoke Emitter", mesh), SMOKE_EMITTER)
     scene.collection.objects.link(obj)
-    obj.location = (float(hit[0]), float(hit[1]), 0.0)
+    obj.location = (x, y, 0.0)
     obj.display_type = "WIRE"
     obj.hide_render = True
     return obj
 
 
 def _flow(obj, kind, moving):
+    fluid.free_emitter(obj)
     modifier = obj.modifiers.new(FLOW, "FLUID")
     modifier.fluid_type = "FLOW"
     flow = modifier.flow_settings
@@ -140,51 +95,6 @@ def _flow(obj, kind, moving):
     # A falling body leaves its smoke moving with it, as a real one does.
     flow.use_initial_velocity = moving
     return modifier
-
-
-def _world_corners(obj):
-    m = np.array(obj.matrix_world)
-    return np.array(obj.bound_box) @ m[:3, :3].T + m[:3, 3]
-
-
-def _sweep(scene, obj):
-    """The low and high corners of obj's world bounds over the scene's
-    frames, and whether it moves."""
-    frame = scene.frame_current
-    corners = []
-    try:
-        for f in range(scene.frame_start, scene.frame_end + 1):
-            scene.frame_set(f)
-            corners.append(_world_corners(obj))
-    finally:
-        scene.frame_set(frame)
-    every = np.concatenate(corners)
-    moves = float(np.ptp([c.mean(axis=0) for c in corners], axis=0).max()) > 0
-    return every.min(axis=0), every.max(axis=0), moves
-
-
-def _box(low, high, around, above):
-    """The domain's low and high corners: low to high grown by around at the
-    sides and above over the top, its floor on the surface."""
-    low = np.array([low[0] - around, low[1] - around, 0.0])
-    high = np.array([high[0] + around, high[1] + around, high[2] + above])
-    return low, high
-
-
-def _resolution(size, voxel):
-    longest = float(size.max())
-    resolution = math.ceil(longest / voxel)
-    if resolution > MAX_RESOLUTION:
-        raise ValueError(
-            f"a {voxel:g} voxel makes the domain {resolution} voxels across: "
-            f"use a voxel of {longest / MAX_RESOLUTION:.3g} or more"
-        )
-    return max(resolution, 8)
-
-
-def _cache(scene):
-    stem = Path(bpy.data.filepath).stem or "clip"
-    return f"//{stem}-smoke/"
 
 
 def _material(kind, density):
@@ -202,74 +112,15 @@ def _material(kind, density):
     return mat
 
 
-def _domain(scene, low, high, resolution, kind, density, noise):
-    size = high - low
-    mesh = tag(bpy.data.meshes.new("Smoke Domain"), SMOKE_DOMAIN)
-    bm = bmesh.new()
-    bmesh.ops.create_cube(bm, size=1.0)
-    bm.to_mesh(mesh)
-    bm.free()
-    obj = tag(bpy.data.objects.new("Smoke Domain", mesh), SMOKE_DOMAIN)
-    scene.collection.objects.link(obj)
-    obj.location = ((low + high) / 2).tolist()
-    obj.scale = size.tolist()
-    obj.display_type = "WIRE"
-    mesh.materials.append(_material(kind, density))
-    modifier = obj.modifiers.new(FLUID, "FLUID")
-    modifier.fluid_type = "DOMAIN"
-    domain = modifier.domain_settings
-    domain.domain_type = "GAS"
-    domain.resolution_max = resolution
+def _domain(scene, low, high, count, kind, density, noise):
+    obj = fluid.domain(scene, FLUID, SMOKE_DOMAIN, low, high, count, "GAS", "smoke")
+    obj.data.materials.append(_material(kind, density))
+    domain = obj.modifiers[FLUID].domain_settings
     domain.cfl_condition = CFL
-    # The surface stops smoke at the domain's floor; the other sides let it
-    # leave, as open air does.
-    domain.use_collision_border_bottom = True
-    for side in ("top", "front", "back", "left", "right"):
-        setattr(domain, f"use_collision_border_{side}", False)
     domain.use_noise = noise
     domain.noise_scale = NOISE_SCALE
     domain.use_speed_vectors = True
-    domain.cache_type = "ALL"
-    domain.cache_data_format = "OPENVDB"
-    domain.cache_directory = _cache(scene)
-    domain.cache_frame_start = scene.frame_start
-    domain.cache_frame_end = scene.frame_end
     return obj
-
-
-def _colliders(emitter):
-    """The proxies, holdouts and dropped bodies, but the emitter, as
-    effectors the smoke flows around.
-
-    The domain's colliding floor is the surface. The surface as a plane
-    effector fills an obstacle layer over it that walls in a disc emitter
-    standing on it, and the smoke never leaves that layer."""
-    found = []
-    for obj in tagged(PROXY) + tagged(HOLDOUT) + tagged(DROPPED):
-        if obj == emitter or obj.type != "MESH":
-            continue
-        modifier = obj.modifiers.new(COLLIDER, "FLUID")
-        modifier.fluid_type = "EFFECTOR"
-        effector = modifier.effector_settings
-        effector.effector_type = "COLLISION"
-        # A one-sided plane encloses no volume, so Mantaflow fills a layer
-        # beside it.
-        effector.use_plane_init = _flat(obj)
-        found.append(obj)
-    return found
-
-
-def _flat(obj):
-    return float(np.ptp(np.array(obj.bound_box), axis=0).min()) == 0
-
-
-def _bake(domain):
-    # Mantaflow's noise writes waveletNoiseTile.bin, 24 MB, to the working
-    # directory; baking from the cache folder keeps it there.
-    folder = Path(bpy.path.abspath(domain.modifiers[FLUID].domain_settings.cache_directory))
-    folder.mkdir(parents=True, exist_ok=True)
-    with bpy.context.temp_override(object=domain, active_object=domain), chdir(folder):
-        bpy.ops.fluid.bake_all()
 
 
 def _density(scene, domain):
@@ -323,12 +174,7 @@ def _top_in_view(scene, clip, emitter_low, emitter_high, high):
 
 def _emitter(scene, clip, at, source, radius):
     if source:
-        obj = bpy.data.objects.get(source)
-        if obj is None:
-            raise ValueError(f"the file has no object named {source}")
-        if obj.type != "MESH":
-            raise ValueError(f"{source} is not a mesh, so it cannot emit smoke")
-        return obj
+        return fluid.mesh_source(source, "smoke")
     frame, pixel = at
     return _clicked_emitter(scene, clip, frame, pixel, radius)
 
@@ -363,20 +209,20 @@ def add_smoke(
     if (at is None) == (source is None):
         raise ValueError("give a point on the surface or an object to emit the smoke")
     _check(kind, radius, voxel, around, above, density)
-    if source and bpy.data.objects.get(source) is None:
-        raise ValueError(f"the file has no object named {source}")
+    if source:
+        fluid.mesh_source(source, "smoke")
     if at:
         cast_on_surface(scene, clip, at[0], [at[1]])
     clear_smoke(scene)
     emitter = _emitter(scene, clip, at, source, radius)
-    emitter_low, emitter_high, moves = _sweep(scene, emitter)
-    low, high = _box(emitter_low, emitter_high, around, above)
-    resolution = _resolution(high - low, voxel)
+    emitter_low, emitter_high, moves = fluid.sweep(scene, emitter)
+    low, high = fluid.box(emitter_low, emitter_high, around, above)
+    count = fluid.resolution(high - low, voxel)
     _flow(emitter, kind, moves)
-    domain = _domain(scene, low, high, resolution, kind, density, noise)
-    colliders = _colliders(emitter)
+    domain = _domain(scene, low, high, count, kind, density, noise)
+    colliders = fluid.colliders(emitter)
     started = time.monotonic()
-    _bake(domain)
+    fluid.bake(domain)
     seconds = time.monotonic() - started
     setup_render(scene, clip)
     # Without volume bounces Cycles scatters light once, and thick grey
@@ -407,12 +253,12 @@ def add_smoke(
         "domain": {
             "centre": [round(float(v), 4) for v in (low + high) / 2],
             "size": [round(float(v), 4) for v in high - low],
-            "resolution": resolution,
-            "voxel": voxel,
+            "resolution": count,
+            "voxel": round(voxel, 6),
             "noise": noise,
             "cache": domain.modifiers[FLUID].domain_settings.cache_directory,
         },
-        "density": density,
+        "density": round(density, 6),
         "colliders": [o.name for o in colliders],
         "frames": [scene.frame_start, scene.frame_end],
         "bake_seconds": round(seconds, 1),

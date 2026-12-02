@@ -512,6 +512,14 @@ edge. Each body starts at the drop height, or higher until the first frame does
 not show it. The surface, the walls and the holdouts are the passive colliders
 of the bake.
 
+With pieces above 1, [`fracture`](../blender_tools/simulate/fracture.py) cuts
+each body's mesh into Voronoi cells around seeds placed inside it, with bmesh
+bisections, and fills each cut with a face of the inside material. Two cells
+that share a cut face are joined by a breakable fixed constraint, collected in
+`Dropped Glue`. Its threshold is the strength times the weight impulse of one
+substep, shared out by the joint's face area, so the threshold grows with the
+body's mass. Each piece's mass is its volume times 2400 kg/m3, about stone's.
+
 ## Smoke
 
 [`smoke`](../blender_tools/simulate/smoke.py) bakes Mantaflow smoke, fire or

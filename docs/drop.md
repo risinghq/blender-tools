@@ -17,6 +17,16 @@ the `.blend` itself, turned up to `--tilt` and `--spin` degrees and scaled in
 `--scale MIN,MAX`. A new drop replaces the last one. Without a scale it warns
 that gravity and sizes are not physical.
 
+`--pieces N` breaks each body into N pieces glued together, and the glue breaks
+where the landing strains it. The cut faces take the material `Dropped Inside`.
+`--strength` sets how hard the glue holds: 1 breaks under the body's own weight,
+the default 300 lets a 0.2 m body dropped 1 m break about half its joints, and
+2000 holds it whole. Only a closed mesh breaks into pieces.
+
+```sh
+bin/drop out/clip.blend --preset shatter --strength 100
+```
+
 `--preset NAME` starts from a named set of values, and the flags given with it
 win. The Drop tab lists the same presets in its header.
 
@@ -25,6 +35,7 @@ win. The Drop tab lists the same presets in its header.
 | `dice`    | 5 cubes of 0.016, the common 16 mm die                 |
 | `upright` | tilt 0, spin 360, scale 1,1: upright, turned about up  |
 | `scatter` | tilt 180, spin 360, scale 0.8,1.25: any angle and size |
+| `shatter` | 1 cube of 0.2 in 20 pieces, strength 300               |
 
 `bin/preview` renders `clip-preview.mp4` at half resolution with 16 samples, and
 `clip-preview.png`, a contact sheet of nine frames of the composite.

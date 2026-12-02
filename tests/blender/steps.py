@@ -17,7 +17,8 @@ grey diffuse cube on the surface, "lamp" adds a sun of the scene's own,
 not the light step's, "pixels" projects points through the
 scene camera, "render" writes
 frames of the composite, with objects hidden from it, and "lowest" gives
-each dropped body's points nearest a plane. "legacy" drops a body the
+each dropped body's points nearest a plane, "volume" sums the dropped
+meshes' volumes. "legacy" drops a body the
 way bin/drop did when its role was "cube", and "roles" counts the
 objects, meshes, materials and collections of each role.
 """
@@ -274,6 +275,19 @@ def lowest(scene, clip, point, normal):
     return out
 
 
+def volume(scene, clip):
+    """The summed volume of the dropped bodies' meshes, in the world."""
+    total = 0.0
+    for obj in tagged(DROPPED):
+        if obj.type == "MESH":
+            bm = bmesh.new()
+            bm.from_mesh(obj.data)
+            bm.transform(obj.matrix_world)
+            total += bm.calc_volume(signed=True)
+            bm.free()
+    return total
+
+
 def legacy(scene, clip, name):
     """Save a copy NAME.blend with one rigid-body cube in a collection,
     with its mesh and material, all of the role DROPPED_BEFORE, and the
@@ -360,6 +374,7 @@ STEPS = {
     "pixels": pixels,
     "render": render,
     "lowest": lowest,
+    "volume": volume,
     "library": library,
     "legacy": legacy,
     "roles": roles,

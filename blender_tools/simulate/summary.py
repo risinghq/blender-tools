@@ -14,10 +14,20 @@ def _dropped(drop):
 
 
 def drop_lines(drop):
-    lines = [
-        f"{drop['count']} {_dropped(drop)}, seed {drop['seed']}",
-        f"{drop['resting']} of {drop['count']} at rest on frame {drop['frames'][1]}",
-    ]
+    last = drop["frames"][1]
+    glue = drop.get("glue")
+    if glue:
+        lines = [
+            f"{drop['count']} {_dropped(drop)}, each in {drop['pieces']} glued pieces, "
+            f"seed {drop['seed']}",
+            f"{glue['broken']} of {glue['joints']} glue joints broken by frame {last}",
+            f"{drop['resting']} of {len(drop['cubes'])} pieces at rest on frame {last}",
+        ]
+    else:
+        lines = [
+            f"{drop['count']} {_dropped(drop)}, seed {drop['seed']}",
+            f"{drop['resting']} of {drop['count']} at rest on frame {last}",
+        ]
     if drop["warning"]:
         lines.append(f"Warning: {drop['warning']}")
     return lines

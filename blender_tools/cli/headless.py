@@ -234,6 +234,8 @@ def drop(job):
         job.get("tilt", 180.0),
         job.get("spin", 360.0),
         job.get("scale", (1.0, 1.0)),
+        job.get("pieces", 1),
+        job.get("strength", 300.0),
     )
     for line in drop_lines(report):
         say(line)

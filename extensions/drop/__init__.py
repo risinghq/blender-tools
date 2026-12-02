@@ -44,6 +44,8 @@ class TRACKSOLVE_OT_drop_cubes(bpy.types.Operator):
                     s.drop_tilt,
                     s.drop_spin,
                     tuple(s.drop_scale),
+                    s.drop_pieces,
+                    s.drop_strength,
                 )
             ),
         )
@@ -107,6 +109,20 @@ class DROP_settings(bpy.types.PropertyGroup):
         min=0.001,
         precision=2,
     )
+    drop_pieces: bpy.props.IntProperty(
+        name="Pieces",
+        description="Break each body into this many pieces glued together that come apart "
+        "on impact. 1 drops it whole. The body must be a closed mesh",
+        default=1,
+        min=1,
+        max=200,
+    )
+    drop_strength: bpy.props.FloatProperty(
+        name="Strength",
+        description="How hard the glue holds. 1 breaks under the body's own weight",
+        default=300.0,
+        min=0.0,
+    )
 
 
 class DROP_OT_preset(panel.PresetOperator, bpy.types.Operator):
@@ -152,6 +168,11 @@ class DROP_PT_drop(bpy.types.Panel):
         col.prop(s, "drop_tilt", text="Tilt (deg)")
         col.prop(s, "drop_spin", text="Spin (deg)")
         col.prop(s, "drop_scale", text="Scale")
+        col = layout.column(align=True)
+        col.prop(s, "drop_pieces")
+        sub = col.row(align=True)
+        sub.active = s.drop_pieces > 1
+        sub.prop(s, "drop_strength")
         layout.operator(
             TRACKSOLVE_OT_drop_cubes.bl_idname,
             text="Drop Cubes" if s.drop_source == "cubes" else "Drop",

@@ -45,15 +45,16 @@ bin/preview out/clip.blend
 
 ## Extensions
 
-| Extension          | Tab    | What it does                                             | Manual                                          |
-| ------------------ | ------ | -------------------------------------------------------- | ----------------------------------------------- |
-| Auto Track         | Track  | Tracks and solves the clip's camera and grades the solve | [track-solve.md](docs/track-solve.md)           |
-| Set from Footage   | Set    | Sets the surface, the scale, the walls and the holdouts  | [set-from-footage.md](docs/set-from-footage.md) |
-| Light Match        | Light  | Lights the scene from the footage or its shadows         | [light.md](docs/light.md)                       |
-| Drop Bodies        | Drop   | Drops cubes or objects onto the set as rigid bodies      | [drop.md](docs/drop.md)                         |
-| Planar Insert      | Planar | Pins an image to a flat thing and tracks it              | [planar.md](docs/planar.md)                     |
-| Smoke over Footage | Smoke  | Bakes smoke or fire on the set                           | [smoke.md](docs/smoke.md)                       |
-| Sand over Footage  | Sand   | Pours or fills granular sand on the set                  | [sand.md](docs/sand.md)                         |
+| Extension           | Tab    | What it does                                             | Manual                                          |
+| ------------------- | ------ | -------------------------------------------------------- | ----------------------------------------------- |
+| Auto Track          | Track  | Tracks and solves the clip's camera and grades the solve | [track-solve.md](docs/track-solve.md)           |
+| Set from Footage    | Set    | Sets the surface, the scale, the walls and the holdouts  | [set-from-footage.md](docs/set-from-footage.md) |
+| Light Match         | Light  | Lights the scene from the footage or its shadows         | [light.md](docs/light.md)                       |
+| Drop Bodies         | Drop   | Drops cubes or objects onto the set as rigid bodies      | [drop.md](docs/drop.md)                         |
+| Planar Insert       | Planar | Pins an image to a flat thing and tracks it              | [planar.md](docs/planar.md)                     |
+| Smoke over Footage  | Smoke  | Bakes smoke or fire on the set                           | [smoke.md](docs/smoke.md)                       |
+| Sand over Footage   | Sand   | Pours or fills granular sand on the set                  | [sand.md](docs/sand.md)                         |
+| Liquid over Footage | Liquid | Pours or fills water on the set                          | [liquid.md](docs/liquid.md)                     |
 
 The shell also turns footage into a plate ([plate.md](docs/plate.md)), renders
 passes over the footage ([render.md](docs/render.md)), and exports the lens as

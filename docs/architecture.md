@@ -14,7 +14,7 @@ commands in `blender_tools.cli`.
 | [`blender_tools/autotrack/`](../blender_tools/autotrack/)         | The camera solve, its verdict, rolling shutter and the export.                                                                                                |
 | [`blender_tools/setbuild/`](../blender_tools/setbuild/)           | The surface, densify, the scale, and the floor, proxies and holdouts.                                                                                         |
 | [`blender_tools/lightmatch/`](../blender_tools/lightmatch/)       | The key light and environment matched to the footage.                                                                                                         |
-| [`blender_tools/simulate/`](../blender_tools/simulate/)           | Rigid body drops, Mantaflow smoke or fire, and Newton MPM sand on the set.                                                                                    |
+| [`blender_tools/simulate/`](../blender_tools/simulate/)           | Rigid body drops, Mantaflow smoke, fire and liquid, and Newton MPM sand on the set.                                                                           |
 | [`blender_tools/planar/`](../blender_tools/planar/)               | The planar track of 4 corners and the image pinned to it.                                                                                                     |
 | [`blender_tools/platecomp/`](../blender_tools/platecomp/)         | The render over the plate, with the plate's grain and shutter.                                                                                                |
 | [`blender_tools/cli/`](../blender_tools/cli/)                     | The shell commands and the headless Blender side they run. No extension ships it.                                                                             |
@@ -25,6 +25,7 @@ commands in `blender_tools.cli`.
 | [`extensions/planar_insert/`](../extensions/planar_insert/)       | Planar Insert: the Planar tab.                                                                                                                                |
 | [`extensions/smoke/`](../extensions/smoke/)                       | Smoke over Footage: the Smoke tab.                                                                                                                            |
 | [`extensions/sand/`](../extensions/sand/)                         | Sand over Footage: the Sand tab.                                                                                                                              |
+| [`extensions/liquid/`](../extensions/liquid/)                     | Liquid over Footage: the Liquid tab.                                                                                                                          |
 | [`bin/`](../bin/)                                                 | The shell commands. Each is a stub that puts the repository on `sys.path` and calls one `main`.                                                               |
 | [`tools/build.py`](../tools/build.py)                             | Builds every extension and the extension repository into `dist/`.                                                                                             |
 | [`tools/demos.py`](../tools/demos.py)                             | Builds a demo `.blend` and its footage for each extension into `dist/demos/`, with `tools/open_clip.py` for the clips it leaves untracked.                    |
@@ -551,6 +552,30 @@ Track's.
 5. The report reads the last frame's density for the plume's top and the domain
    sides it reaches, and warns when smoke leaves the top on frames that show it.
    A new bake or Clear Smoke removes the last one, its modifiers and its cache.
+
+## Liquid
+
+[`liquid`](../blender_tools/simulate/liquid.py) bakes Mantaflow liquid from a
+pour over a point clicked on the surface or from a mesh it fills. It shares the
+domain, the colliders, the bake and the clearing with smoke through
+[`fluid`](../blender_tools/simulate/fluid.py), and the click on the footage with
+every single-click step through
+[`panel.ClickPoint`](../blender_tools/core/panel.py). The Liquid over Footage
+extension keeps its settings in `Scene.tracksolve_liquid`.
+
+1. A click is cast onto the surface and becomes a short cylinder at `above` over
+   it, hidden from the render. It is an inflow that pours down at `speed`; its
+   `use_inflow` is keyframed off after `seconds`. An object instead becomes a
+   geometry flow, water on the first frame, and hides from the render.
+2. The domain is the smoke's box with `SPLASH` over the source's top. Its sides
+   and top are open, so water that reaches them drains out.
+3. The domain's mesh is the liquid's surface, with a Principled BSDF of full
+   transmission at water's IOR. The render sets Cycles' transparent glass, so
+   the plate shows through the water instead of the empty world.
+4. The report scans back from the last frame to the last one that holds liquid.
+   An empty domain evaluates to its own 8-vertex box, so that box counts as no
+   liquid. Mantaflow drops a sheet thinner than a voxel, so a spread pour
+   disappears and the report warns with the frame it was last seen on.
 
 ## Light
 

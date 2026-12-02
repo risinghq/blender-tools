@@ -40,3 +40,12 @@ SAND = {
     ),
     "final": ("Final", "Cells of 0.02", {"voxel": 0.02}),
 }
+
+LIQUID = {
+    "draft": (
+        "Draft",
+        "Cells of 0.02: about eight times faster, to try a pour",
+        {"voxel": 0.02},
+    ),
+    "final": ("Final", "Cells of 0.01", {"voxel": 0.01}),
+}

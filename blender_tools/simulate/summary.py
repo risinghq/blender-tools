@@ -1,4 +1,4 @@
-"""Short lines that state a drop's, a smoke bake's or a sand bake's result. Plain Python,
+"""Short lines that state a drop's, a smoke, sand or liquid bake's result. Plain Python,
 no bpy."""
 
 from ..core.lines import number, unit
@@ -63,4 +63,27 @@ def sand_lines(sand):
     ]
     if sand["warning"]:
         lines.append(f"Warning: {sand['warning']}")
+    return lines
+
+
+def liquid_lines(liquid):
+    u = unit(liquid)
+    source = liquid["source"]
+    domain = liquid["domain"]
+    poured = "a clicked pour" if source["clicked"] else source["name"]
+    size = " x ".join(number(v) for v in domain["size"])
+    lines = [
+        f"Liquid from {poured}, cells of {number(domain['voxel'])} {u}",
+        f"Domain {size} {u}, {domain['resolution']} voxels across, "
+        f"baked in {liquid['bake_seconds']:.0f} s",
+    ]
+    surface = liquid["liquid"]
+    if surface:
+        spread = " x ".join(number(v) for v in surface["spread"])
+        lines.append(
+            f"On frame {surface['frame']} it spreads {spread} {u}, "
+            f"its top at {number(surface['top'])} {u}"
+        )
+    if liquid["warning"]:
+        lines.append(f"Warning: {liquid['warning']}")
     return lines

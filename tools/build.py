@@ -39,6 +39,7 @@ ADDONS = {
     "planar_insert": ["core", "planar"],
     "smoke": ["core", "simulate", "platecomp"],
     "sand": ["core", "simulate", "platecomp"],
+    "liquid": ["core", "simulate", "platecomp"],
 }
 WHEELS = {"sand": ["warp-lang", "newton"]}
 # Blender's platform names, keyed by the operating system a wheel's

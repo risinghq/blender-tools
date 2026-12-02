@@ -51,9 +51,10 @@ from ..setbuild.surface import (
     set_surface,
 )
 from ..simulate.drop import drop_objects
+from ..simulate.liquid import add_liquid
 from ..simulate.sand import add_sand
 from ..simulate.smoke import add_smoke
-from ..simulate.summary import drop_lines, sand_lines, smoke_lines
+from ..simulate.summary import drop_lines, liquid_lines, sand_lines, smoke_lines
 
 
 def _solved():
@@ -292,6 +293,30 @@ def sand(job):
     return report
 
 
+def liquid(job):
+    scene, clip = _solved()
+    at = None
+    if job.get("at"):
+        frame, point = job["at"]
+        at = (frame, _bottom_left(clip, [point])[0])
+    report = add_liquid(
+        scene,
+        clip,
+        at,
+        job.get("source"),
+        job["radius"],
+        job["above"],
+        job["speed"],
+        job["seconds"],
+        job["voxel"],
+        job["around"],
+    )
+    for line in liquid_lines(report):
+        say(line)
+    save_blend(bpy.data.filepath)
+    return report
+
+
 def lens(job):
     _, clip = _solved()
     report = write_lens(clip, job)
@@ -415,6 +440,7 @@ COMMANDS = {
     "drop": drop,
     "smoke": smoke,
     "sand": sand,
+    "liquid": liquid,
     "preview": preview_step,
     "render": render_step,
     "render_plan": render_plan,

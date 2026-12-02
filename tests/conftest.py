@@ -75,7 +75,9 @@ def repository(tmp_path_factory):
     """The extension repository tools/build.py builds, once per test run."""
     repo = tmp_path_factory.mktemp("build") / "repository"
     subprocess.run(
-        [sys.executable, str(ROOT / "tools/build.py"), "--out", str(repo)],
+        # The tests install into this host's Blender, so one platform's
+        # wheels are enough.
+        [sys.executable, ROOT / "tools/build.py", "--out", repo, "--platform", "linux-x64"],
         check=True,
         capture_output=True,
         env={**os.environ, "BLENDER": blender_binary()},

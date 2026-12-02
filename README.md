@@ -53,6 +53,7 @@ bin/preview out/clip.blend
 | Drop Bodies        | Drop   | Drops cubes or objects onto the set as rigid bodies      | [drop.md](docs/drop.md)                         |
 | Planar Insert      | Planar | Pins an image to a flat thing and tracks it              | [planar.md](docs/planar.md)                     |
 | Smoke over Footage | Smoke  | Bakes smoke or fire on the set                           | [smoke.md](docs/smoke.md)                       |
+| Sand over Footage  | Sand   | Pours or fills granular sand on the set                  | [sand.md](docs/sand.md)                         |
 
 The shell also turns footage into a plate ([plate.md](docs/plate.md)), renders
 passes over the footage ([render.md](docs/render.md)), and exports the lens as

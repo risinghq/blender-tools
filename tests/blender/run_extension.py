@@ -15,6 +15,7 @@ Click Shadow Pair on the holdout's top and a point on the surface in front
 of it, Clear Light, saves the scene as BLEND and presses Bake Environment
 in Shadow Pairs mode with no pair, clicks the shadow pair again, moves the
 key light and presses Set Scale again, which rebuilds it, then Drop Cubes,
+Click Pour on the rectangle's second corner with the Draft preset,
 and Planar Track on a quad of the ground in the first frame. Prints
 "EXTRESULT " and the results of the operators, "EXTREPORT " and the
 tracking report stored on the scene, and "EXTSTEPS " and JSON of what the
@@ -34,7 +35,8 @@ GROUND_QUAD = (160, 270, 480, 270, 520, 340, 120, 340)
 WALL_QUAD = ((398, 305), (500, 306), (502, 350), (398, 348))
 
 clip_path, blend_path = sys.argv[sys.argv.index("--") + 1 :][:2]
-for addon in ("track_solve", "set_from_footage", "light_match", "drop", "planar_insert"):
+ADDONS = ("track_solve", "set_from_footage", "light_match", "drop", "planar_insert", "sand")
+for addon in ADDONS:
     enabled = f"bl_ext.blender_tools.{addon}" in bpy.context.preferences.addons
     assert enabled, f"{addon} is not enabled"
 
@@ -151,17 +153,12 @@ with bpy.context.temp_override(window=window, screen=window.screen, area=area, r
     results["drop_preset"] = sorted(bpy.ops.drop.preset(name="dice"))
     scene.tracksolve_drop.drop_count = 3
     results["drop_cubes"] = sorted(bpy.ops.tracksolve.drop_cubes())
+    results["sand_preset"] = sorted(bpy.ops.sand.preset(name="draft"))
+    results["click_pour"] = sorted(bpy.ops.sand.click_pour(frame=frame, point=corners[1]["co"]))
     scene.tracksolve_planar.planar_corners = GROUND_QUAD
     scene.tracksolve_planar.planar_frame = 1
     results["planar_track"] = sorted(bpy.ops.tracksolve.planar_track())
 print("EXTRESULT", json.dumps(results))
 print("EXTREPORT " + scene["tracksolve_report"])
-print(
-    "EXTSTEPS "
-    + json.dumps(
-        {
-            key: json.loads(scene[f"tracksolve_{key}"])
-            for key in ("surface", "scale", "proxies", "holdouts", "light", "drop", "planar")
-        }
-    )
-)
+STEPS = ("surface", "scale", "proxies", "holdouts", "light", "drop", "sand", "planar")
+print("EXTSTEPS " + json.dumps({key: json.loads(scene[f"tracksolve_{key}"]) for key in STEPS}))

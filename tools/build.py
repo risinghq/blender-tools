@@ -1,6 +1,6 @@
 """Build every extension and a static extension repository into dist/.
 
-uv run python tools/build.py [--out DIR]
+uv run python tools/build.py [--out DIR] [--platform NAME ...]
 
 The version is 1.<commits>.0+<hash>: the commit count from git, so each
 commit builds a version Blender offers as an update, and a hash of the
@@ -9,6 +9,10 @@ commit. Each extension gets its own copy of core and of its feature
 packages as sub-modules: Blender's extension platform forbids one extension
 depending on another, and keeps one copy of a wheel name for every installed
 extension, so a shared wheel would let one extension run another's code.
+
+An extension listed in WHEELS bundles the wheels uv.lock pins for those
+packages, checked against the lock's hashes, and builds one archive per
+platform, since each platform needs its own compiled wheel.
 """
 
 import argparse
@@ -17,6 +21,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +38,20 @@ ADDONS = {
     "drop": ["core", "simulate", "platecomp"],
     "planar_insert": ["core", "planar"],
     "smoke": ["core", "simulate", "platecomp"],
+    "sand": ["core", "simulate", "platecomp"],
 }
+WHEELS = {"sand": ["warp-lang", "newton"]}
+# Blender's platform names, keyed by the operating system a wheel's
+# platform tag starts with and the architecture it ends with. warp-lang has
+# no wheel for Intel Macs, so macos-x64 is not built.
+PLATFORMS = {
+    ("manylinux", "x86_64"): "linux-x64",
+    ("manylinux", "aarch64"): "linux-arm64",
+    ("win", "amd64"): "windows-x64",
+    ("win", "arm64"): "windows-arm64",
+    ("macosx", "arm64"): "macos-arm64",
+}
+WHEEL_CACHE = Path.home() / ".cache" / "blender-tools" / "wheels"
 IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 
@@ -68,7 +87,63 @@ def version():
     return f"1.{count}.0+{content_hash(sources())}"
 
 
-def stage_addon(addon, packages, stamp, scratch):
+def wheel_platform(name):
+    """The platform a wheel file builds for, or None for every platform."""
+    tag = name.removesuffix(".whl").rsplit("-", 1)[1]
+    if tag == "any":
+        return None
+    for (system, arch), platform in PLATFORMS.items():
+        if tag.startswith(system) and tag.endswith(arch):
+            return platform
+    sys.exit(f"{name} builds for no platform tools/build.py knows")
+
+
+def locked_wheels(names, platforms):
+    """[(url, sha256)] of the wheels uv.lock pins for names on platforms."""
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    found = []
+    for package in lock["package"]:
+        if package["name"] not in names:
+            continue
+        for wheel in package["wheels"]:
+            platform = wheel_platform(wheel["url"].rsplit("/", 1)[1])
+            if platform is None or platform in platforms:
+                found.append((wheel["url"], wheel["hash"].removeprefix("sha256:")))
+    return found
+
+
+def fetch(url, sha256):
+    """The cached file of the wheel at url, downloaded once and checked."""
+    path = WHEEL_CACHE / url.rsplit("/", 1)[1]
+    if not path.exists():
+        WHEEL_CACHE.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(".part")
+        with urllib.request.urlopen(url) as response, partial.open("wb") as f:
+            shutil.copyfileobj(response, f)
+        partial.rename(path)
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != sha256:
+        path.unlink()
+        sys.exit(f"{path.name} does not match the hash uv.lock pins")
+    return path
+
+
+def add_wheels(stage, names, platforms):
+    """Copy the wheels into stage and name them and platforms in its
+    manifest lines."""
+    folder = stage / "wheels"
+    folder.mkdir()
+    wheels = locked_wheels(names, platforms)
+    files = [shutil.copy(fetch(url, sha256), folder) for url, sha256 in wheels]
+    listed = ", ".join(f'"./wheels/{Path(f).name}"' for f in sorted(files))
+    named = ", ".join(f'"{p}"' for p in platforms)
+    return f"wheels = [{listed}]\nplatforms = [{named}]\n"
+
+
+def stage_addon(addon, packages, stamp, scratch, platforms):
     """The extension folder of addon, ready for Blender to build."""
     stage = scratch / addon
     shutil.copytree(ROOT / "extensions" / addon, stage, ignore=IGNORE)
@@ -76,6 +151,8 @@ def stage_addon(addon, packages, stamp, scratch):
         shutil.copytree(CODE / package, stage / package, ignore=IGNORE)
     manifest = stage / "blender_manifest.toml"
     stamped = f'version = "{stamp}"\n'
+    if addon in WHEELS:
+        stamped += add_wheels(stage, WHEELS[addon], platforms)
     manifest.write_text(stamped + manifest.read_text(encoding="utf-8"), encoding="utf-8")
     return stage
 
@@ -88,7 +165,7 @@ def blender(*args):
         sys.exit(f"{' '.join(command)} failed:\n{run.stdout}{run.stderr}")
 
 
-def build(out):
+def build(out, platforms):
     stamp = version()
     if out.exists():
         shutil.rmtree(out)
@@ -96,8 +173,9 @@ def build(out):
     with tempfile.TemporaryDirectory() as tmp:
         scratch = Path(tmp)
         for addon, packages in ADDONS.items():
-            stage = stage_addon(addon, packages, stamp, scratch)
-            blender("build", "--source-dir", str(stage), "--output-dir", str(out))
+            stage = stage_addon(addon, packages, stamp, scratch, platforms)
+            split = ["--split-platforms"] if addon in WHEELS else []
+            blender("build", "--source-dir", str(stage), "--output-dir", str(out), *split)
     blender("server-generate", "--repo-dir", str(out), "--html")
     return stamp
 
@@ -105,8 +183,16 @@ def build(out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=ROOT / "dist", help="default: dist/")
-    out = parser.parse_args().out.resolve()
-    stamp = build(out)
+    parser.add_argument(
+        "--platform",
+        action="append",
+        choices=PLATFORMS.values(),
+        help="build the extensions with wheels for this platform only; repeat for more "
+        "(default: every platform)",
+    )
+    args = parser.parse_args()
+    out = args.out.resolve()
+    stamp = build(out, args.platform or list(PLATFORMS.values()))
     for path in sorted(out.iterdir()):
         print(f"{path.relative_to(out)}")
     print(f"version {stamp} in {out}")

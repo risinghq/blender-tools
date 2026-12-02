@@ -1,5 +1,5 @@
 """bin/surface, bin/scale, bin/proxy, bin/holdout, bin/light, bin/drop,
-bin/smoke, bin/preview, bin/render, bin/lens and bin/export: the steps after the
+bin/smoke, bin/sand, bin/preview, bin/render, bin/lens and bin/export: the steps after the
 solve, run in headless Blender on the .blend bin/track wrote. Plain Python, no
 bpy."""
 
@@ -10,7 +10,7 @@ from ..core import job as jobs
 from ..core.runner import binary, host_path
 from ..lightmatch.references import REFERENCES
 from ..setbuild.lengths import PRESETS, RECTANGLES
-from ..simulate.presets import DROP, SMOKE
+from ..simulate.presets import DROP, SAND, SMOKE
 from . import fleet_render
 
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
@@ -28,7 +28,14 @@ SMOKE_DEFAULTS = {
     "above": (0.6, "the domain's reach above the emitter's path"),
     "density": (20.0, "the smoke material's density"),
 }
-STEP_PRESETS = {"drop": DROP, "smoke": SMOKE, "light": REFERENCES}
+SAND_DEFAULTS = {
+    "radius": (0.08, "the clicked pour's radius in the scene's units"),
+    "height": (0.15, "the clicked pour's height"),
+    "above": (0.3, "the clicked pour's height above the surface"),
+    "voxel": (0.02, "the simulation's cell size; each holds 27 grains"),
+    "friction": (0.68, "the grains' friction, the tangent of the pile's slope"),
+}
+STEP_PRESETS = {"drop": DROP, "smoke": SMOKE, "sand": SAND, "light": REFERENCES}
 
 
 def _preset_flag(parser, presets, text):
@@ -259,13 +266,33 @@ def _smoke(parser):
     _preset_flag(parser, SMOKE, "set the values this preset names")
 
 
-def _smoke_error(args):
+def _sand(parser):
+    parser.description = (
+        "Pour sand from above a point clicked on the surface or fill an object with it, "
+        "bake it with the surface, proxies, holdouts and dropped bodies as colliders, and "
+        "set the render up to lay it over the footage."
+    )
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--at",
+        nargs=2,
+        metavar=("F", "X,Y"),
+        help="a frame and a point on the surface in pixels from the frame's top left",
+    )
+    source.add_argument("--object", metavar="NAME", help="fill this closed mesh with sand")
+    for key, (value, text) in SAND_DEFAULTS.items():
+        parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
+    _preset_flag(parser, SAND, "set the values this preset names")
+
+
+def _source_error(args, key):
+    """Turn --at into a frame and a point, and --object into key."""
     if args["at"]:
         try:
             args["at"] = _frame_points(args["at"])
         except argparse.ArgumentTypeError as e:
             return str(e)
-    args["emitter"] = args.pop("object")
+    args[key] = args.pop("object")
     return None
 
 
@@ -544,6 +571,7 @@ STEPS = {
     "light": (_light, ("report", "-light.json")),
     "drop": (_drop, ("report", "-drop.json")),
     "smoke": (_smoke, ("report", "-smoke.json")),
+    "sand": (_sand, ("report", "-sand.json")),
     "preview": (
         _preview,
         ("report", "-preview.json"),
@@ -611,8 +639,8 @@ def arguments(name, argv):
         error = _drop_source(args)
         if error:
             parser.error(error)
-    if name == "smoke":
-        error = _smoke_error(args)
+    if name in ("smoke", "sand"):
+        error = _source_error(args, "emitter" if name == "smoke" else "source")
         if error:
             parser.error(error)
     if name == "light":

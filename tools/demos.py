@@ -35,6 +35,7 @@ DEMOS = {
     "drop": ("solve", "ground", "set"),
     "planar_insert": ("planar", "planar", "open"),
     "smoke": ("solve", "ground", "set"),
+    "sand": ("solve", "ground", "set"),
 }
 # Two of the truth's boxes that frame 1 shows. The floor under their centres
 # gives the scale's two points.

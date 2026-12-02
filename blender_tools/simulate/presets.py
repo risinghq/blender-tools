@@ -1,5 +1,6 @@
-"""Named drop and smoke settings. bin/drop and bin/smoke take them as
---preset, and the Drop and Smoke tabs list them in the panel's header. A
+"""Named drop, smoke and sand settings. bin/drop, bin/smoke and bin/sand take
+them as --preset, and the Drop, Smoke and Sand tabs list them in the panel's
+header. A
 preset sets only the values it names, keyed as the shell flags are. Plain
 Python, no bpy."""
 
@@ -29,4 +30,13 @@ SMOKE = {
         {"voxel": 0.02, "noise": False},
     ),
     "final": ("Final", "Cells of 0.01 and the noise pass", {"voxel": 0.01, "noise": True}),
+}
+
+SAND = {
+    "draft": (
+        "Draft",
+        "Cells of 0.04: an eighth of the grains, to try a pour",
+        {"voxel": 0.04},
+    ),
+    "final": ("Final", "Cells of 0.02", {"voxel": 0.02}),
 }

@@ -233,6 +233,23 @@ smoke leaves the domain's top on frames that show it. `kind` (`smoke`, `fire` or
 | `plume`       | On the last frame: the `top` of the smoke, and the domain sides it `reaches` of `top`, `left`, `right`, `front` and `back`. Smoke that reaches a side leaves the domain; `null` with no smoke. |
 | `top_in_view` | How many frames' cameras see the domain's top above the emitter, where smoke leaving it would show a flat cut.                                                                                 |
 
+## Sand report
+
+`bin/sand` writes `clip-sand.json`, in its `units`. `warning` says when the
+scene has no scale or when grains fell through the surface. `voxel` and
+`friction` are the options it ran with, `substeps` the solver steps per frame,
+`frames` the first and last frame of the bake and `bake_seconds` its time.
+
+| Key             | Meaning                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------ |
+| `source`        | The filled object's `name`, or `clicked` for a pour, and whether it was `clicked`.                     |
+| `grains`        | How many grains the bake carries.                                                                      |
+| `colliders`     | The walls, holdouts and dropped bodies the sand meets. The surface is the floor.                       |
+| `cache`         | The folder of the per-frame PLY files, relative to the `.blend`.                                       |
+| `low`, `top`    | On the last frame, the lowest and highest grain's height above the surface.                            |
+| `resting`       | How many grains are at rest on the last frame, slower than 0.05 units a second.                        |
+| `below_surface` | How many grains are more than one voxel under the surface on the last frame. Above 0 adds the warning. |
+
 ## Render report
 
 `bin/render` writes `clip-render.json` in its output folder. `frames` is the

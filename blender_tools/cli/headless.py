@@ -51,8 +51,9 @@ from ..setbuild.surface import (
     set_surface,
 )
 from ..simulate.drop import drop_objects
+from ..simulate.sand import add_sand
 from ..simulate.smoke import add_smoke
-from ..simulate.summary import drop_lines, smoke_lines
+from ..simulate.summary import drop_lines, sand_lines, smoke_lines
 
 
 def _solved():
@@ -268,6 +269,29 @@ def smoke(job):
     return report
 
 
+def sand(job):
+    scene, clip = _solved()
+    at = None
+    if job.get("at"):
+        frame, point = job["at"]
+        at = (frame, _bottom_left(clip, [point])[0])
+    report = add_sand(
+        scene,
+        clip,
+        at,
+        job.get("source"),
+        job["radius"],
+        job["height"],
+        job["above"],
+        job["voxel"],
+        job["friction"],
+    )
+    for line in sand_lines(report):
+        say(line)
+    save_blend(bpy.data.filepath)
+    return report
+
+
 def lens(job):
     _, clip = _solved()
     report = write_lens(clip, job)
@@ -390,6 +414,7 @@ COMMANDS = {
     "light": light,
     "drop": drop,
     "smoke": smoke,
+    "sand": sand,
     "preview": preview_step,
     "render": render_step,
     "render_plan": render_plan,

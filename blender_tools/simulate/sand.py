@@ -8,7 +8,6 @@ as real ones do once the scale is set.
 """
 
 import math
-import sys
 import time
 from pathlib import Path
 
@@ -16,7 +15,7 @@ import bpy
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
-from ..core import contract, plane
+from ..core import contract, plane, wheels
 from ..core.scene import (
     DROPPED,
     HOLDOUT,
@@ -67,22 +66,8 @@ def sand_refusal(scene, clip):
 
 
 def _newton():
-    """The warp and newton modules. A run from the checkout finds them in its
-    .venv, after Blender's own packages so Blender's numpy stays."""
-    try:
-        import newton
-        import warp
-    except ImportError:
-        root = Path(__file__).resolve().parents[2]
-        found = sorted(root.glob(".venv/lib/python3*/site-packages"))
-        if not found:
-            raise ValueError(MISSING) from None
-        sys.path.append(str(found[-1]))
-        try:
-            import newton
-            import warp
-        except ImportError:
-            raise ValueError(MISSING) from None
+    """The warp and newton modules."""
+    warp, newton = wheels.load(("warp", "newton"), MISSING)
     warp.config.quiet = True
     return warp, newton
 

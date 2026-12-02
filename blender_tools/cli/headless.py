@@ -32,6 +32,7 @@ from ..planar.summary import planar_lines
 from ..platecomp.grain_nodes import plate_grain
 from ..platecomp.plate_shutter import plate_shutter
 from ..platecomp.render import check_render, preview, render
+from ..setbuild import matte as mattes
 from ..setbuild.densify import densify, densify_wall
 from ..setbuild.layout import add_holdout, set_proxies
 from ..setbuild.lengths import RECTANGLES
@@ -39,6 +40,7 @@ from ..setbuild.summary import (
     densify_lines,
     found_lines,
     holdout_lines,
+    matte_lines,
     proxy_lines,
     scale_lines,
     surface_lines,
@@ -56,6 +58,8 @@ from ..simulate.liquid import add_liquid
 from ..simulate.sand import add_sand
 from ..simulate.smoke import add_smoke
 from ..simulate.summary import drape_lines, drop_lines, liquid_lines, sand_lines, smoke_lines
+
+MODELS = Path.home() / ".cache" / "blender-tools" / "models"
 
 
 def _solved():
@@ -186,6 +190,24 @@ def holdout(job):
         job.get("name"),
     )
     for line in holdout_lines(report):
+        say(line)
+    save_blend(bpy.data.filepath)
+    return report
+
+
+def matte(job):
+    scene, clip = _solved()
+    report = mattes.matte(
+        scene,
+        clip,
+        job["holdout"],
+        job.get("frame"),
+        MODELS,
+        _bottom_left(clip, job["on"]),
+        _bottom_left(clip, job["off"]),
+        say,
+    )
+    for line in matte_lines(report):
         say(line)
     save_blend(bpy.data.filepath)
     return report
@@ -460,6 +482,7 @@ COMMANDS = {
     "scale": scale,
     "proxy": proxy,
     "holdout": holdout,
+    "matte": matte,
     "light": light,
     "drop": drop,
     "smoke": smoke,

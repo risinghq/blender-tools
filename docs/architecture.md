@@ -503,6 +503,15 @@ section, `bin/proxy` and `bin/holdout` all call it.
    another frame gives the height: the height at which the ray through it enters
    the side of the upright shape over the footprint. A rectangle collides as a
    box, a quad as its convex hull, and a cylinder as a cylinder.
+   [`matte`](../blender_tools/setbuild/matte.py) projects a holdout's box onto
+   one frame and gives it, with any clicks, to
+   [`segment`](../blender_tools/core/segment.py), SAM 2.1 Tiny on onnxruntime,
+   which tracks the object forward and back through the plate. Each mask is
+   undistorted into render space and written as a PNG named by scene frame. The
+   holdout's material reads the sequence in window coordinates: a camera ray
+   shows Holdout where the mask is set and Transparent elsewhere, so the CG
+   behind shows around the object. Cycles hides everything behind a shadow
+   catcher, so a matted holdout is no shadow catcher.
 5. `rebuild` makes every one of these again in the scene's space whenever the
    surface or the scale changes, and the proxy report with it. Set Proxies and
    Add Holdout remove an earlier drop, whose bake no longer fits the room.

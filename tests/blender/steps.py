@@ -261,6 +261,38 @@ def matte(scene, clip, name, point, size, turn, albedo):
     return obj.name
 
 
+def masks(scene, clip, paths):
+    """Each grey PNG's first channel, bottom row first, saved beside it as
+    .npy."""
+    saved = []
+    for path in map(Path, paths):
+        image = bpy.data.images.load(str(path))
+        image.colorspace_settings.name = "Non-Color"
+        values = np.empty(len(image.pixels), np.float32)
+        image.pixels.foreach_get(values)
+        np.save(path.with_suffix(".npy"), values.reshape(image.size[1], image.size[0], 4)[..., 0])
+        bpy.data.images.remove(image)
+        saved.append(str(path.with_suffix(".npy")))
+    return saved
+
+
+def holdout_matte(scene, clip, name):
+    """What the holdout named name shows the camera: whether it catches
+    shadows, and the mask file its material reads on each frame."""
+    obj = bpy.data.objects[name]
+    material = obj.active_material
+    tex = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeTexImage")
+    files = {}
+    for frame in (scene.frame_start, (scene.frame_start + scene.frame_end) // 2, scene.frame_end):
+        scene.frame_set(frame)
+        # Under -b only the depsgraph's copy of the image user follows the
+        # frame; the original's frame_current stays 0.
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        user = material.evaluated_get(depsgraph).node_tree.nodes[tex.name].image_user
+        files[frame] = tex.image.filepath_from_user(image_user=user)
+    return {"catcher": obj.is_shadow_catcher, "source": tex.image.source, "files": files}
+
+
 def pixels(scene, clip, frame, points):
     """Where the scene camera on frame shows points, in the clip's pixels
     from the top left."""
@@ -411,6 +443,8 @@ STEPS = {
     "fall": fall,
     "matte": matte,
     "pixels": pixels,
+    "masks": masks,
+    "holdout_matte": holdout_matte,
     "render": render,
     "lowest": lowest,
     "volume": volume,

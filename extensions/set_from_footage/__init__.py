@@ -16,10 +16,12 @@ from .setbuild.layout import (
     set_proxies,
 )
 from .setbuild.lengths import PRESETS, RECTANGLES
+from .setbuild.matte import matte
 from .setbuild.summary import (
     densify_lines,
     found_lines,
     holdout_lines,
+    matte_lines,
     plane_line,
     proxy_lines,
     scale_lines,
@@ -685,6 +687,31 @@ class TRACKSOLVE_OT_remove_holdout(bpy.types.Operator):
         return panel.run(self, context, step)
 
 
+class TRACKSOLVE_OT_matte_holdout(bpy.types.Operator):
+    """Follow the real object through the footage with SAM 2.1, so the CG
+    behind this holdout shows around the object's outline and not only its
+    box. A matted holdout catches no shadows. Downloads the model, 182 MB,
+    the first time"""
+
+    bl_idname = "tracksolve.matte_holdout"
+    bl_label = "Matte Holdout"
+    bl_options = {"REGISTER", "UNDO"}
+
+    name: bpy.props.StringProperty(options={"HIDDEN"})
+
+    @classmethod
+    def poll(cls, context):
+        return panel.allowed(cls, panel.solved_refusal(context))
+
+    def execute(self, context):
+        def step():
+            models = bpy.utils.extension_path_user(__package__, path="models", create=True)
+            report = matte(context.scene, panel.clip(context), self.name, None, models, show=print)
+            return matte_lines(report)
+
+        return panel.run(self, context, step)
+
+
 def _off_preset(settings):
     preset = _preset(settings)
     return preset is not None and abs(settings.scale_length - PRESETS[preset][1]) > 1e-6
@@ -924,6 +951,9 @@ class SETBUILD_PT_layout(_Section, bpy.types.Panel):
             for name in names:
                 row = box.row()
                 row.label(text=holdout_lines(holdout_report(context.scene, name))[0])
+                matte_id = TRACKSOLVE_OT_matte_holdout.bl_idname
+                op = row.operator(matte_id, text="", icon="IMAGE_ALPHA")
+                op.name = name
                 op = row.operator(TRACKSOLVE_OT_remove_holdout.bl_idname, text="", icon="X")
                 op.name = name
 
@@ -942,6 +972,7 @@ classes = (
     TRACKSOLVE_OT_click_room_floor,
     TRACKSOLVE_OT_outline_wall,
     TRACKSOLVE_OT_add_holdout,
+    TRACKSOLVE_OT_matte_holdout,
     TRACKSOLVE_OT_remove_holdout,
     SETBUILD_PT_set,
     SETBUILD_PT_surface,

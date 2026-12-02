@@ -1,4 +1,4 @@
-"""bin/surface, bin/scale, bin/proxy, bin/holdout, bin/light, bin/drop,
+"""bin/surface, bin/scale, bin/proxy, bin/holdout, bin/matte, bin/light, bin/drop,
 bin/smoke, bin/sand, bin/liquid, bin/drape, bin/preview, bin/render, bin/lens and
 bin/export: the steps after the solve, run in headless Blender on the .blend
 bin/track wrote. Plain Python, no bpy."""
@@ -453,6 +453,27 @@ def _holdout(parser):
     parser.add_argument("--name", help="replace the holdout of this name (default Holdout N)")
 
 
+def _matte(parser):
+    parser.description = (
+        "Follow a holdout's real object through the plate with SAM 2.1, so the CG behind "
+        "the holdout shows around the object and not only around its box. A matted "
+        "holdout catches no shadows."
+    )
+    parser.add_argument("--holdout", required=True, metavar="NAME", help="the holdout to matte")
+    parser.add_argument(
+        "--frame", type=int, help="the frame to start from (default: its footprint's frame)"
+    )
+    for flag, text in (("on", "on the object"), ("off", "off the object")):
+        parser.add_argument(
+            f"--{flag}",
+            action="append",
+            type=_point,
+            default=[],
+            metavar="X,Y",
+            help=f"a point {text} on --frame, in pixels from the top left; repeat for more",
+        )
+
+
 def _holdout_error(args):
     by_top = args["top_frame"] is not None or args["top"] is not None
     if (args["height"] is not None) == by_top:
@@ -628,6 +649,7 @@ STEPS = {
     "scale": (_scale, ("report", "-scale.json")),
     "proxy": (_proxy, ("report", "-proxy.json")),
     "holdout": (_holdout, ("report", "-holdout.json")),
+    "matte": (_matte, ("report", "-matte.json")),
     "light": (_light, ("report", "-light.json")),
     "drop": (_drop, ("report", "-drop.json")),
     "smoke": (_smoke, ("report", "-smoke.json")),

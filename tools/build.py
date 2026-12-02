@@ -42,7 +42,7 @@ ADDONS = {
     "liquid": ["core", "simulate", "platecomp"],
     "drape": ["core", "simulate", "platecomp"],
 }
-WHEELS = {"sand": ["warp-lang", "newton"]}
+WHEELS = {"sand": ["warp-lang", "newton"], "set_from_footage": ["onnxruntime"]}
 # Blender's platform names, keyed by the operating system a wheel's
 # platform tag starts with and the architecture it ends with. warp-lang has
 # no wheel for Intel Macs, so macos-x64 is not built.
@@ -100,6 +100,12 @@ def wheel_platform(name):
     sys.exit(f"{name} builds for no platform tools/build.py knows")
 
 
+def free_threaded(name):
+    """Whether a wheel file is for a free-threaded Python, ABI tag cp313t,
+    which Blender's Python is not."""
+    return name.removesuffix(".whl").rsplit("-", 2)[1].endswith("t")
+
+
 def locked_wheels(names, platforms):
     """[(url, sha256)] of the wheels uv.lock pins for names on platforms."""
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
@@ -108,7 +114,10 @@ def locked_wheels(names, platforms):
         if package["name"] not in names:
             continue
         for wheel in package["wheels"]:
-            platform = wheel_platform(wheel["url"].rsplit("/", 1)[1])
+            name = wheel["url"].rsplit("/", 1)[1]
+            if free_threaded(name):
+                continue
+            platform = wheel_platform(name)
             if platform is None or platform in platforms:
                 found.append((wheel["url"], wheel["hash"].removeprefix("sha256:")))
     return found

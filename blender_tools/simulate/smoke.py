@@ -7,11 +7,13 @@ import time
 import bpy
 import numpy as np
 
+from ..core import contract
 from ..core.lens_maps import clip_lens
 from ..core.scene import (
     METRES,
     SMOKE_DOMAIN,
     SMOKE_EMITTER,
+    SMOKE_FLOW,
     SMOKE_KEY,
     camera_matrices,
     cast_on_surface,
@@ -34,7 +36,7 @@ DEFAULTS = {
     "density": 20.0,
     "noise": True,
 }
-FLOW = "Smoke Flow"
+FLOW = SMOKE_FLOW
 FLUID = "Smoke Domain"
 EMITTER_HEIGHT = 0.5
 # Quick Smoke's settings: its CFL number, as Blender's default of 2 lets a
@@ -65,8 +67,7 @@ def _check(kind, radius, voxel, around, above, density):
 def clear_smoke(scene):
     """Remove the smoke's emitter, domain, cache and the modifiers it added,
     and nothing else."""
-    fluid.clear(SMOKE_DOMAIN, SMOKE_EMITTER, FLOW)
-    store(scene, SMOKE_KEY, None)
+    contract.clear(scene, contract.SMOKE)
 
 
 def _clicked_emitter(scene, clip, frame, pixel, radius):

@@ -8,9 +8,11 @@ import time
 import bpy
 import numpy as np
 
+from ..core import contract
 from ..core.scene import (
     LIQUID_DOMAIN,
     LIQUID_EMITTER,
+    LIQUID_FLOW,
     LIQUID_KEY,
     LIQUID_SOURCE,
     METRES,
@@ -31,7 +33,7 @@ DEFAULTS = {
     "voxel": 0.01,
     "around": 0.4,
 }
-FLOW = "Liquid Flow"
+FLOW = LIQUID_FLOW
 FLUID = "Liquid Domain"
 NOZZLE_HEIGHT = 0.5
 # The domain's reach over the source: room for the splash.
@@ -55,19 +57,10 @@ def _check(radius, above, speed, seconds, voxel, around):
         raise ValueError("the domain reaches 0 or more around the source")
 
 
-def _show_source():
-    for obj in bpy.data.objects:
-        if obj.get(LIQUID_SOURCE):
-            obj.hide_render = False
-            del obj[LIQUID_SOURCE]
-
-
 def clear_liquid(scene):
     """Remove the liquid's pour, domain, cache and the modifiers it added,
     show the object it filled again, and touch nothing else."""
-    fluid.clear(LIQUID_DOMAIN, LIQUID_EMITTER, FLOW)
-    _show_source()
-    store(scene, LIQUID_KEY, None)
+    contract.clear(scene, contract.LIQUID)
 
 
 def _nozzle(scene, clip, frame, pixel, radius, above):

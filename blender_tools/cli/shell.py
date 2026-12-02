@@ -702,8 +702,10 @@ def job(name, blend, args, blender):
         files["environment"] = folder / f"{blend.stem}-environment.exr"
         files["environment_preview"] = folder / f"{blend.stem}-environment.png"
     spec = {"command": name, **args}
+    # Drop's source is a dict that may name a library file; Sand's and
+    # Liquid's is an object's name.
     source = spec.get("source")
-    if source and source["from"]:
+    if isinstance(source, dict) and source["from"]:
         spec["source"] = {**source, "from": host_path(source["from"], blender)}
     spec.update({kind: host_path(path, blender) for kind, path in files.items()})
     return spec, files

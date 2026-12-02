@@ -35,8 +35,8 @@ class TRACKSOLVE_OT_track(bpy.types.Operator):
             self,
             event,
             title="Solve the clip again?",
-            message="The clip is solved. A new solve replaces its tracks, camera, surface, "
-            "scale and cubes",
+            message="The clip is solved. A new solve replaces its tracks and camera and "
+            "clears the surface, scale, set, light and simulations built on them",
             confirm_text="Track and Solve Again",
             icon="WARNING",
         )

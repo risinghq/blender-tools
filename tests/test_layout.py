@@ -264,6 +264,23 @@ def test_smoke_from_a_clicked_point_on_the_floor_rises(ground):
     assert blend.with_name("smoke-smoke").is_dir()
 
 
+def test_fire_from_a_clicked_point_glows_orange_in_the_render(ground):
+    blend, _ = oriented(ground, "fire")
+    truth = json.loads(ground[1].read_text())
+    click = true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0]
+
+    at = ",".join(f"{v:.3f}" for v in click)
+    done("smoke", blend, "--at", 1, at, "--kind", "fire", "--radius", 0.08, "--preset", "draft")
+    out = steps(blend, ["render", [8], "lit"], ["render", [8], "dark", ["Smoke Domain"]])
+    lit, dark = (np.load(o["result"][0]) for o in out)
+
+    # The flame lights the plate behind it bright and more red than blue. A
+    # blackbody flame from the temperature grid added under 0.5 red here.
+    added = lit[..., :3] - dark[..., :3]
+    flame = (added[..., 0] > 0.5) & (added[..., 0] > added[..., 2] + 0.1)
+    assert flame.sum() > 200, flame.sum()
+
+
 def test_sand_poured_over_a_clicked_point_lands_on_the_floor_and_rests(ground):
     blend, _ = oriented(ground, "sand")
     truth = json.loads(ground[1].read_text())

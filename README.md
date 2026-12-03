@@ -45,16 +45,50 @@ bin/preview out/clip.blend
 
 ## Extensions
 
-| Extension           | Tab    | What it does                                             | Manual                                          |
-| ------------------- | ------ | -------------------------------------------------------- | ----------------------------------------------- |
-| Auto Track          | Track  | Tracks and solves the clip's camera and grades the solve | [track-solve.md](docs/track-solve.md)           |
-| Set from Footage    | Set    | Sets the surface, the scale, the walls and the holdouts  | [set-from-footage.md](docs/set-from-footage.md) |
-| Light Match         | Light  | Lights the scene from the footage or its shadows         | [light.md](docs/light.md)                       |
-| Drop Bodies         | Drop   | Drops cubes or objects onto the set as rigid bodies      | [drop.md](docs/drop.md)                         |
-| Planar Insert       | Planar | Pins an image to a flat thing and tracks it              | [planar.md](docs/planar.md)                     |
-| Smoke over Footage  | Smoke  | Bakes smoke or fire on the set                           | [smoke.md](docs/smoke.md)                       |
-| Sand over Footage   | Sand   | Pours or fills granular sand on the set                  | [sand.md](docs/sand.md)                         |
-| Liquid over Footage | Liquid | Pours or fills water on the set                          | [liquid.md](docs/liquid.md)                     |
+Each clip below shows one extension on the same stock clip of documents on a
+table. Planar Insert runs on a close-up of a map, because it needs a flat
+surface with detail across it.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/media/track.webp" alt="Auto Track's solved points drawn over the documents"><br>
+<b>Auto Track</b> (Track tab) tracks and solves the clip's camera and grades the
+solve. <a href="docs/track-solve.md">Manual</a></td>
+<td width="50%"><img src="docs/media/set.webp" alt="Set from Footage floor proxy drawn over the table"><br>
+<b>Set from Footage</b> (Set tab) sets the surface, the scale, the walls and the
+holdouts. <a href="docs/set-from-footage.md">Manual</a></td>
+</tr>
+<tr>
+<td><img src="docs/media/light.webp" alt="Light Match lighting a chrome and a white sphere on the documents"><br>
+<b>Light Match</b> (Light tab) lights the scene from the footage or its
+shadows. <a href="docs/light.md">Manual</a></td>
+<td><img src="docs/media/drop.webp" alt="Drop Bodies cubes landing on the documents"><br>
+<b>Drop Bodies</b> (Drop tab) drops cubes or objects onto the set as rigid
+bodies. <a href="docs/drop.md">Manual</a></td>
+</tr>
+<tr>
+<td><img src="docs/media/planar.webp" alt="Planar Insert numbered grid pinned to a map as the camera pans"><br>
+<b>Planar Insert</b> (Planar tab) pins an image to a flat thing and tracks it.
+<a href="docs/planar.md">Manual</a></td>
+<td><img src="docs/media/smoke.webp" alt="Smoke over Footage fire burning on the documents"><br>
+<b>Smoke over Footage</b> (Smoke tab) bakes smoke or fire on the set.
+<a href="docs/smoke.md">Manual</a></td>
+</tr>
+<tr>
+<td><img src="docs/media/sand.webp" alt="Sand over Footage grains settling over the documents"><br>
+<b>Sand over Footage</b> (Sand tab) pours or fills granular sand on the set.
+<a href="docs/sand.md">Manual</a></td>
+<td><img src="docs/media/liquid.webp" alt="Liquid over Footage water poured onto the documents"><br>
+<b>Liquid over Footage</b> (Liquid tab) pours or fills water on the set.
+<a href="docs/liquid.md">Manual</a></td>
+</tr>
+</table>
+
+Footage:
+[Documents on Table](https://www.pexels.com/video/documents-on-table-8870087/)
+by MART PRODUCTION and
+[Close-up View Of A Map](https://www.pexels.com/video/close-up-view-of-a-map-3010397/)
+by Athena Sandrini, both on Pexels.
 
 The shell also turns footage into a plate ([plate.md](docs/plate.md)), renders
 passes over the footage ([render.md](docs/render.md)), and exports the lens as

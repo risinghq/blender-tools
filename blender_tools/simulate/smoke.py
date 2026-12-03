@@ -47,6 +47,17 @@ NOISE_SCALE = 2
 # A voxel whose density stays under this reads as clear air.
 CLEAR = 0.01
 SMOKE_COLOUR = (0.8, 0.8, 0.8, 1.0)
+# Smoke from a fire is soot, dark enough to read over pale footage.
+SOOT_COLOUR = (0.12, 0.12, 0.12, 1.0)
+# The flame glows from the domain's flame grid through this ramp. Blackbody
+# reads the temperature grid, which at a tabletop domain's scale lights only a
+# few pixels. A flame under the first stop is spent and stays dark.
+FLAME_RAMP = (
+    (0.3, (0.0, 0.0, 0.0, 1.0)),
+    (0.5, (1.0, 0.25, 0.02, 1.0)),
+    (0.9, (1.0, 0.75, 0.3, 1.0)),
+)
+FLAME_STRENGTH = 30.0
 
 
 def smoke_refusal(scene, clip):
@@ -106,11 +117,29 @@ def _material(kind, density):
     volume = tree.nodes.new("ShaderNodeVolumePrincipled")
     volume.location = (-300, 0)
     tree.links.new(volume.outputs["Volume"], out.inputs["Volume"])
-    volume.inputs["Color"].default_value = SMOKE_COLOUR
+    volume.inputs["Color"].default_value = SMOKE_COLOUR if kind == "smoke" else SOOT_COLOUR
     volume.inputs["Density"].default_value = density
     if kind != "smoke":
-        volume.inputs["Blackbody Intensity"].default_value = 1.0
+        _flame(tree, volume)
     return mat
+
+
+def _flame(tree, volume):
+    flame = tree.nodes.new("ShaderNodeAttribute")
+    flame.attribute_name = "flame"
+    flame.location = (-800, -200)
+    ramp = tree.nodes.new("ShaderNodeValToRGB")
+    ramp.location = (-600, -200)
+    stops = ramp.color_ramp.elements
+    stops.new(0.0)
+    # Blender re-sorts the stops when one moves; filling them from the last
+    # keeps each one in place.
+    for stop, (position, colour) in reversed(list(zip(stops, FLAME_RAMP, strict=True))):
+        stop.position = position
+        stop.color = colour
+    tree.links.new(flame.outputs["Fac"], ramp.inputs["Fac"])
+    tree.links.new(ramp.outputs["Color"], volume.inputs["Emission Color"])
+    volume.inputs["Emission Strength"].default_value = FLAME_STRENGTH
 
 
 def _domain(scene, low, high, count, kind, density, noise):

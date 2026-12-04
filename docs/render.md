@@ -21,6 +21,7 @@ Animation in Blender writes the same EXRs.
   surface, a proxy or a holdout shows the plate where the camera saw that point.
   A ray that misses them, as through water falling off the table's edge, shows
   the plate the camera saw in its direction. A mirror-smooth surface, as water,
-  sees the plate's edge row past the frame's sides and bottom, and a lit ceiling
-  fading in above it, so water keeps a sheen where it mirrors the room over the
-  table. A rough surface sees the scene's world outside the frame.
+  sees the plate's edge row past the frame's sides and bottom, and a room fading
+  in above it: a dim wall with a bank of windows ahead of the camera, fixed in
+  the world. Water shows the panes and mullions where it mirrors the room over
+  the table. A rough surface sees the scene's world outside the frame.

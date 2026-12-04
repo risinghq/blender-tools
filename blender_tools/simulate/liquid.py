@@ -43,8 +43,8 @@ FALL = 0.2
 # Voxels deep the surface's collider slab is: a thinner obstacle leaks.
 SLAB_VOXELS = 3
 WATER_IOR = 1.333
-# Still water is a mirror, and plate_rays shows its lit ceiling only to a
-# mirror-smooth ray.
+# Still water is a mirror, and plate_rays shows the room over the table only
+# to a mirror-smooth ray.
 WATER_ROUGHNESS = 0.0
 # A puddle is a sheet a voxel or two thick. Mantaflow's defaults (2 particles
 # a cell, each reaching 1 cell) leave it too sparse to mesh, and it renders as

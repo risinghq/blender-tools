@@ -21,7 +21,7 @@ RINGS = 48
 # The stain reaches this share of the radius past the water's edge.
 FADE = 0.15
 # How much the stain darkens the set under the water.
-WET = 0.25
+WET = 0.15
 # Paper and wood soak unevenly: coarse noise of EDGE_SCALE cells a metre
 # moves the stain's edge by up to RAGGED of its fade, and finer noise of
 # SOAK_SCALE cells varies its darkness by MOTTLE.

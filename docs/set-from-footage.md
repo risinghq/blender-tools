@@ -20,6 +20,20 @@ with `--pick N`; 3 or more track names fit those tracks instead. The surface
 becomes Z = 0, with +Z toward the camera. `--densify` adds more points on it.
 The report warns when the plane is no plausible floor under a handheld camera.
 
+Tracks often sit on something that rests on the real surface, such as papers on
+a table. `--lower F X,Y X,Y` moves the surface down by the depth frame F shows
+between a point on the tracked surface's edge and the point straight below it.
+`--lower-depth D` moves it down by D in the scene's units. Lower the surface
+before the proxies and holdouts, which stand on it.
+
+`--outline F X,Y X,Y X,Y ...` bounds the surface by 3 or more corners clicked on
+frame F, such as a table's corners. The surface plane, the proxy floor and the
+liquid then end at that edge.
+
+```sh
+bin/surface out/clip.blend --lower 1 1210,880 1210,905 --outline 1 120,700 1800,690 1900,1070 60,1075
+```
+
 In Blender, Find Surface lists the ranked planes and selects the default one's
 tracks; a plane's button selects its tracks. Set Surface needs 3 or more
 selected tracks and shows the fit as a translucent plane. Densify adds more.
@@ -64,8 +78,18 @@ on `--frame` (a rectangle) or 4 (any quad), or with `--shape cylinder` its
 centre and a rim point. `--height`, or a point on its near top edge, `--top`, on
 `--top-frame`, sets its height.
 
+`--on NAME` stands it on another holdout: a folder on a folder, a paper stack on
+both. Its footprint is clicked on that holdout's top, and its height counts from
+there. Give each stacked object its own holdout, bottom first, so the CG rests
+on the step each one makes.
+
+A point clicked for Smoke, Sand, Liquid or Drape lands on the set: the top of
+the holdout under the click, or the surface where no holdout is. A click on a
+holdout's side is refused.
+
 In Blender, Add Holdout takes clicks on the object's footprint, then, unless a
-height is typed, one on its top edge on another frame.
+height is typed, one on its top edge on another frame. On names the holdout it
+stands on.
 
 ## Mattes
 

@@ -1,4 +1,4 @@
-"""Sand over the footage: grains poured from a point on the surface or
+"""Sand over the footage: grains poured from a point on the set or
 filling an object, simulated with Newton's implicit MPM solver on the surface
 and around the proxies, holdouts and dropped bodies, cached as one PLY per
 frame, and drawn as points that render over the plate.
@@ -15,7 +15,7 @@ import bpy
 import numpy as np
 from mathutils.bvhtree import BVHTree
 
-from ..core import contract, plane, wheels
+from ..core import contract, wheels
 from ..core.scene import (
     DROPPED,
     HOLDOUT,
@@ -24,8 +24,7 @@ from ..core.scene import (
     SAND,
     SAND_KEY,
     SAND_SOURCE,
-    cast_on_surface,
-    scene_matrix,
+    set_point,
     store,
     tag,
     tagged,
@@ -33,14 +32,8 @@ from ..core.scene import (
 )
 from ..platecomp.render import setup_render
 from .drop import NOT_PHYSICAL, drop_refusal
+from .presets import SAND_DEFAULTS as DEFAULTS
 
-DEFAULTS = {
-    "radius": 0.08,
-    "height": 0.15,
-    "above": 0.3,
-    "voxel": 0.02,
-    "friction": 0.68,
-}
 GRAVITY = 9.81
 # Grains per voxel along each axis. Three held on the surface and on a mesh
 # in the tests that chose the substep rule below.
@@ -52,7 +45,28 @@ COLLIDER_FRICTION = 0.5
 MAX_GRAINS = 400_000
 # A grain slower than this, in units per second, is at rest.
 AT_REST = 0.05
-SAND_COLOUR = (0.76, 0.62, 0.42, 1.0)
+# The solver's grains render as one surface: a sphere of SURFACE_RADIUS
+# spacings around each, joined on a grid of SURFACE_VOXEL spacings and
+# smoothed by a mean SMOOTH_WIDTH voxels wide SMOOTH_PASSES times. Less
+# smoothing leaves the pile lumpy as beads; more rounds off its cone.
+SURFACE_RADIUS = 1.5
+SURFACE_VOXEL = 0.5
+SMOOTH_WIDTH = 3
+SMOOTH_PASSES = 4
+# A builder's sand grain is about this across, in metres. The material
+# draws grains of this size on the surface with a colour and a bump each.
+GRAIN = 0.0007
+GRAIN_BUMP = 0.6
+# Quartz and feldspar tans, with a few pale and a few dark grains, as a
+# builder's sand shows close up. A grain whose random value is at or past a
+# position, and before the next, takes its colour.
+TINTS = (
+    (0.0, (0.62, 0.48, 0.30, 1.0)),
+    (0.35, (0.72, 0.58, 0.38, 1.0)),
+    (0.7, (0.55, 0.40, 0.24, 1.0)),
+    (0.9, (0.85, 0.78, 0.64, 1.0)),
+    (0.97, (0.18, 0.14, 0.11, 1.0)),
+)
 FRAME_FILE = "grains_{frame:04}.ply"
 MISSING = (
     "Sand needs the warp-lang and newton wheels: install the Sand over Footage "
@@ -72,8 +86,13 @@ def _newton():
     return warp, newton
 
 
-def _check(radius, height, above, voxel, friction):
-    for name, value in (("radius", radius), ("height", height), ("voxel", voxel)):
+def _check(radius, above, speed, seconds, voxel, friction):
+    for name, value in (
+        ("radius", radius),
+        ("speed", speed),
+        ("seconds", seconds),
+        ("voxel", voxel),
+    ):
         if value <= 0:
             raise ValueError(f"the {name} must be above 0")
     if above < 0:
@@ -98,16 +117,34 @@ def _lattice(low, high, spacing, seed=0):
     return points + jitter
 
 
-def _clicked_grains(scene, clip, frame, pixel, radius, height, above, spacing):
-    """A column of grains radius across and height tall whose foot is above
-    over the point where pixel on frame, origin bottom left, meets the
-    surface."""
-    hit = plane.transform(scene_matrix(scene), cast_on_surface(scene, clip, frame, [pixel]))[0]
-    centre = np.array([hit[0], hit[1], above])
+def _twist(points, centre, spacing, seed=1):
+    """points with each layer spacing deep turned about centre's vertical by
+    its own random angle. A lattice's columns land on the same spots layer
+    after layer and carve the pile into radial ridges."""
+    layer = np.floor((points[:, 2] - points[:, 2].min()) / spacing).astype(int)
+    angle = np.random.default_rng(seed).uniform(0, 2 * np.pi, layer.max() + 1)[layer]
+    cos, sin = np.cos(angle), np.sin(angle)
+    x, y = (points[:, :2] - centre[:2]).T
+    turned = points.copy()
+    turned[:, 0] = centre[0] + cos * x - sin * y
+    turned[:, 1] = centre[1] + sin * x + cos * y
+    return turned
+
+
+def _stream(scene, clip, frame, pixel, radius, above, speed, seconds, spacing):
+    """(grains, the second each leaves the nozzle) of a pour radius across
+    that leaves a nozzle above the point where pixel on frame, origin bottom
+    left, meets the set, at speed for seconds. The grains wait in a column
+    over the nozzle that sinks at speed, and each leaves when it reaches
+    it."""
+    centre = set_point(scene, clip, frame, pixel) + [0.0, 0.0, above]
     low = centre - [radius, radius, 0.0]
-    high = centre + [radius, radius, height]
-    points = _lattice(low, high, spacing)
-    return points[np.hypot(*(points[:, :2] - centre[:2]).T) <= radius]
+    high = centre + [radius, radius, speed * seconds]
+    points = _twist(_lattice(low, high, spacing), centre, spacing)
+    points = points[np.hypot(*(points[:, :2] - centre[:2]).T) <= radius]
+    # In release order, so a grain keeps its index in every frame's cache.
+    points = points[np.argsort(points[:, 2], kind="stable")]
+    return points, np.maximum(points[:, 2] - above, 0.0) / speed
 
 
 def _filled_grains(scene, obj, spacing):
@@ -136,13 +173,16 @@ def _filled_grains(scene, obj, spacing):
     return points[np.array(inside, bool)]
 
 
-def _source(scene, clip, at, source, radius, height, above, spacing):
-    """(grains, the object filled or None)."""
+def _source(scene, clip, at, source, pour, spacing):
+    """(grains, the second each starts to move, the object filled or None).
+    pour is (radius, above, speed, seconds)."""
     if source is None:
         frame, pixel = at
-        return _clicked_grains(scene, clip, frame, pixel, radius, height, above, spacing), None
+        grains, release = _stream(scene, clip, frame, pixel, *pour, spacing)
+        return grains, release, None
     obj = bpy.data.objects[source]
-    return _filled_grains(scene, obj, spacing), obj
+    grains = _filled_grains(scene, obj, spacing)
+    return grains, np.zeros(len(grains)), obj
 
 
 def _pose(obj):
@@ -202,11 +242,12 @@ def _speed(poses, frame_dt):
     return fastest
 
 
-def _substeps(grains, poses, frame_dt, voxel):
+def _substeps(height, start, poses, frame_dt, voxel):
     """Substeps per frame so that no grain and no collider moves a voxel in
     one: at 2 per 1/24 s frame grains crossed 3 voxels a step and fell
-    through the floor."""
-    fall = math.sqrt(2 * GRAVITY * max(float(grains[:, 2].max()), voxel))
+    through the floor. The grains start at most height up, moving down at
+    start."""
+    fall = math.sqrt(start**2 + 2 * GRAVITY * max(height, voxel))
     speed = max(fall, _speed(poses, frame_dt))
     return max(1, math.ceil(speed * frame_dt / voxel))
 
@@ -237,7 +278,14 @@ def _sunk(points, voxel):
 
 
 class _Simulation:
-    def __init__(self, warp, newton, grains, spacing, voxel, friction, colliders, poses, scales):
+    """The grains and colliders in Newton's implicit MPM. A grain whose
+    release is above 0 stays out of the solver until that second, then
+    starts where a column sinking at fall since the start has carried it,
+    moving down at fall."""
+
+    def __init__(
+        self, newton, grains, release, fall, spacing, voxel, friction, colliders, poses, scales
+    ):
         from newton.solvers import SolverImplicitMPM
 
         builder = newton.ModelBuilder(up_axis=newton.Axis.Z, gravity=(0.0, 0.0, -GRAVITY))
@@ -266,11 +314,17 @@ class _Simulation:
             builder.add_shape_mesh(body=body, mesh=newton.Mesh(verts, tris), cfg=shape)
             self.moving.append((body, track))
         self.model = builder.finalize(device="cpu")
+        self.newton, self.column, self.release, self.fall = newton, grains, release, fall
+        self.waiting = release > 0
+        self._set_active()
         mpm = self.model.mpm
         mpm.friction.fill_(friction)
         mpm.young_modulus.fill_(YOUNG_MODULUS)
         config = SolverImplicitMPM.Config()
         config.voxel_size = voxel
+        # Under APIC a pour with friction 0.68 spread flat, at 8 degrees;
+        # PIC damps the grains' velocity noise, and it piles at 31.
+        config.transfer_scheme = "pic"
         # Moving colliders take their velocity from the last pose, as
         # Blender gives poses, not velocities.
         config.collider_velocity_mode = "backward"
@@ -289,18 +343,46 @@ class _Simulation:
             body_q[body] = _blend(a, b, t)
         self.state.body_q.assign(body_q)
 
+    def _set_active(self):
+        flags = self.model.particle_flags.numpy()
+        active = int(self.newton.ParticleFlags.ACTIVE)
+        flags[:] = np.where(self.waiting, flags & ~active, flags | active)
+        self.model.particle_flags.assign(flags)
+
+    def _release(self, now):
+        """Start the waiting grains whose second has come by now."""
+        due = self.waiting & (self.release <= now)
+        if not due.any():
+            return
+        q, qd = self.state.particle_q.numpy(), self.state.particle_qd.numpy()
+        q[due] = self.column[due] - [0.0, 0.0, self.fall * now]
+        qd[due] = [0.0, 0.0, -self.fall]
+        self.state.particle_q.assign(q)
+        self.state.particle_qd.assign(qd)
+        self.waiting &= ~due
+        self._set_active()
+        # Newton reads the active flags into its own masks here.
+        self.solver.notify_model_changed(self.newton.ModelFlags.MODEL_PROPERTIES)
+
     def frame(self, index, substeps, dt):
         """Advance from frame index to the next."""
         for k in range(substeps):
+            self._release((index * substeps + k) * dt)
             self._place(index, (k + 1) / substeps)
             self.solver.step(self.state, self.state, None, None, dt)
             self.solver.project_outside(self.state, self.state, dt)
 
+    def settled(self):
+        """Whether no step can move a grain again: all have left the nozzle,
+        no collider moves and every grain is at rest."""
+        return not (self.waiting.any() or self.moving) and bool((self.speeds() < AT_REST).all())
+
     def grains(self):
-        return self.state.particle_q.numpy()
+        """The grains that have left the nozzle."""
+        return self.state.particle_q.numpy()[~self.waiting]
 
     def speeds(self):
-        return np.linalg.norm(self.state.particle_qd.numpy(), axis=1)
+        return np.linalg.norm(self.state.particle_qd.numpy()[~self.waiting], axis=1)
 
 
 def _rotate(points, q):
@@ -334,16 +416,60 @@ def write_ply(path, points):
 
 
 def _material():
+    """A matte surface of GRAIN-sized Voronoi cells, each a colour from
+    TINTS and a bump of its own. The cells hold to the object, so the
+    grains do not swim as the pile grows."""
     mat = tag(bpy.data.materials.new("Sand"), SAND)
-    bsdf = mat.node_tree.nodes["Principled BSDF"]
-    bsdf.inputs["Base Color"].default_value = SAND_COLOUR
-    bsdf.inputs["Roughness"].default_value = 1.0
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    bsdf = nodes["Principled BSDF"]
+    bsdf.inputs["Roughness"].default_value = 0.9
+    coord = nodes.new("ShaderNodeTexCoord")
+    cells = nodes.new("ShaderNodeTexVoronoi")
+    cells.inputs["Scale"].default_value = 1.0 / GRAIN
+    pick = nodes.new("ShaderNodeSeparateColor")
+    bump = nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = GRAIN_BUMP
+    bump.inputs["Distance"].default_value = GRAIN / 2
+    links.new(coord.outputs["Object"], cells.inputs["Vector"])
+    links.new(cells.outputs["Color"], pick.inputs["Color"])
+    links.new(cells.outputs["Distance"], bump.inputs["Height"])
+    links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.interpolation = "CONSTANT"
+    elements = ramp.color_ramp.elements
+    for _ in TINTS[2:]:
+        elements.new(0.5)
+    # Blender keeps the elements sorted by position, so they are set from
+    # the last, each below the one set before it.
+    for element, (at, colour) in reversed(list(zip(elements, TINTS, strict=True))):
+        element.position, element.color = at, colour
+    links.new(pick.outputs["Red"], ramp.inputs["Fac"])
+    links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
     return mat
 
 
-def _points_tree(cache, radius, material):
-    """Geometry nodes that read the frame's PLY from cache and make each
-    vertex a point of radius in material."""
+def _surface(n, link, points, spacing):
+    """One smooth mesh around points, solver grains spacing apart: the
+    pile's surface and the stream's."""
+    field = n.new("GeometryNodePointsToSDFGrid")
+    field.inputs["Radius"].default_value = SURFACE_RADIUS * spacing
+    field.inputs["Voxel Size"].default_value = SURFACE_VOXEL * spacing
+    mean = n.new("GeometryNodeSDFGridMean")
+    mean.inputs["Width"].default_value = SMOOTH_WIDTH
+    mean.inputs["Iterations"].default_value = SMOOTH_PASSES
+    mesh = n.new("GeometryNodeGridToMesh")
+    smooth = n.new("GeometryNodeSetShadeSmooth")
+    link(points, field.inputs["Points"])
+    link(field.outputs[0], mean.inputs["Grid"])
+    link(mean.outputs[0], mesh.inputs["Grid"])
+    link(mesh.outputs[0], smooth.inputs["Geometry"])
+    return smooth.outputs["Geometry"]
+
+
+def _points_tree(cache, spacing, material):
+    """Geometry nodes that read the frame's PLY from cache and wrap its
+    vertices, grains of the solver spacing apart, in one surface of
+    material."""
     tree = tag(bpy.data.node_groups.new("Sand", "GeometryNodeTree"), SAND)
     tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
@@ -356,37 +482,39 @@ def _points_tree(cache, radius, material):
     path.inputs["Format"].default_value = cache + FRAME_FILE
     read = n.new("GeometryNodeImportPLY")
     points = n.new("GeometryNodeMeshToPoints")
-    points.inputs["Radius"].default_value = radius
     shade = n.new("GeometryNodeSetMaterial")
     shade.inputs["Material"].default_value = material
     link(clock.outputs["Frame"], path.inputs["frame"])
     link(path.outputs[0], read.inputs["Path"])
     link(read.outputs[0], points.inputs["Mesh"])
-    link(points.outputs["Points"], shade.inputs["Geometry"])
+    link(_surface(n, link, points.outputs["Points"], spacing), shade.inputs["Geometry"])
     link(shade.outputs["Geometry"], out.inputs[0])
     return tree
 
 
-def _sand_object(scene, cache, radius):
+def _sand_object(scene, cache, spacing):
     mesh = tag(bpy.data.meshes.new("Sand"), SAND)
     obj = tag(bpy.data.objects.new("Sand", mesh), SAND)
     scene.collection.objects.link(obj)
     modifier = obj.modifiers.new("Sand", "NODES")
-    modifier.node_group = _points_tree(cache, radius, _material())
+    modifier.node_group = _points_tree(cache, spacing, _material())
     return obj
 
 
 def _bake(scene, sim, substeps, frame_dt, folder):
-    """Write the grains of every frame of the scene to folder."""
+    """Write the grains of every frame of the scene to folder. Once the sand
+    has settled, the frames left repeat its pose without stepping."""
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("grains_*.ply"):
         old.unlink()
     dt = frame_dt / substeps
     first, last = scene.frame_start, scene.frame_end
+    settled = False
     for index, frame in enumerate(range(first, last + 1)):
         write_ply(folder / FRAME_FILE.format(frame=frame), sim.grains())
-        if frame < last:
+        if frame < last and not settled:
             sim.frame(index, substeps, dt)
+            settled = sim.settled()
 
 
 def add_sand(
@@ -395,18 +523,20 @@ def add_sand(
     at=None,
     source=None,
     radius=DEFAULTS["radius"],
-    height=DEFAULTS["height"],
     above=DEFAULTS["above"],
+    speed=DEFAULTS["speed"],
+    seconds=DEFAULTS["seconds"],
     voxel=DEFAULTS["voxel"],
     friction=DEFAULTS["friction"],
 ):
     """Replace the sand with a new pour, bake it and set the scene up to
     render it over the footage.
 
-    The grains fill a column radius across and height tall, above over the
-    point where at, (frame, pixel from the bottom left), meets the surface,
-    or the closed mesh named source, which then hides from the render. The
-    solver's cells are voxel across, with PER_AXIS grains along each.
+    The grains pour from a nozzle radius across, above over the point where
+    at, (frame, pixel from the bottom left), meets the surface, leaving it
+    downwards at speed for seconds; or they fill the closed mesh named
+    source, which then hides from the render. The solver's cells are voxel
+    across, with PER_AXIS grains along each.
 
     Refuses with ValueError, before it changes anything, without a surface,
     with both or neither of at and source, with settings out of range, or
@@ -417,7 +547,7 @@ def add_sand(
         raise ValueError(reason)
     if (at is None) == (source is None):
         raise ValueError("give a point on the surface or an object to fill with sand")
-    _check(radius, height, above, voxel, friction)
+    _check(radius, above, speed, seconds, voxel, friction)
     if source:
         obj = bpy.data.objects.get(source)
         if obj is None:
@@ -425,10 +555,11 @@ def add_sand(
         if obj.type != "MESH":
             raise ValueError(f"{source} is not a mesh, so it cannot hold sand")
     if at:
-        cast_on_surface(scene, clip, at[0], [at[1]])
-    warp, newton = _newton()
+        set_point(scene, clip, at[0], at[1])
+    _, newton = _newton()
     spacing = voxel / PER_AXIS
-    grains, filled = _source(scene, clip, at, source, radius, height, above, spacing)
+    pour = (radius, above, speed, seconds)
+    grains, release, filled = _source(scene, clip, at, source, pour, spacing)
     if not len(grains):
         raise ValueError("no grain fits: make the source larger or the voxel smaller")
     if len(grains) > MAX_GRAINS:
@@ -440,16 +571,20 @@ def add_sand(
     colliders = _colliders(filled)
     poses, scales = _poses(scene, colliders)
     frame_dt = scene.render.fps_base / scene.render.fps
-    substeps = _substeps(grains, poses, frame_dt, voxel)
+    fall = 0.0 if filled else speed
+    height = float(grains[:, 2].max()) if filled else above
+    substeps = _substeps(height, fall, poses, frame_dt, voxel)
     started = time.monotonic()
-    sim = _Simulation(warp, newton, grains, spacing, voxel, friction, colliders, poses, scales)
+    sim = _Simulation(
+        newton, grains, release, fall, spacing, voxel, friction, colliders, poses, scales
+    )
     cache = _cache(scene)
     _bake(scene, sim, substeps, frame_dt, Path(bpy.path.abspath(cache)))
-    seconds = time.monotonic() - started
+    baked = time.monotonic() - started
     if filled is not None:
         filled.hide_render = True
         filled[SAND_SOURCE] = True
-    _sand_object(scene, cache, spacing / 2)
+    _sand_object(scene, cache, spacing)
     setup_render(scene, clip)
     final = sim.grains()
     resting = int((sim.speeds() < AT_REST).sum())
@@ -457,11 +592,17 @@ def add_sand(
     warnings = [] if units(scene) == METRES else [NOT_PHYSICAL]
     if under:
         warnings.append(f"{under} grains fell through the surface: make the voxel smaller")
+    if len(final) < len(grains):
+        warnings.append(
+            f"{len(grains) - len(final)} grains had not left the nozzle by the last frame: "
+            "pour for fewer seconds"
+        )
     report = {
         "units": units(scene),
         "warning": "; ".join(warnings) or None,
         "source": {"name": filled.name if filled else "clicked", "clicked": filled is None},
         "grains": len(grains),
+        "poured": len(final),
         # Blender's float properties are single precision: 0.04 reads as
         # 0.03999999910593033.
         "voxel": round(voxel, 6),
@@ -469,7 +610,7 @@ def add_sand(
         "substeps": substeps,
         "colliders": [o.name for o in colliders],
         "frames": [scene.frame_start, scene.frame_end],
-        "bake_seconds": round(seconds, 1),
+        "bake_seconds": round(baked, 1),
         "cache": cache,
         "low": round(float(final[:, 2].min()), 4),
         "top": round(float(final[:, 2].max()), 4),

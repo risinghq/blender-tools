@@ -16,30 +16,42 @@ from ..core.scene import (
     LIQUID_KEY,
     LIQUID_SOURCE,
     METRES,
-    cast_on_surface,
+    PROXY_KEY,
+    SURFACE,
+    set_point,
     store,
+    stored,
     tag,
+    tagged,
     units,
 )
 from ..platecomp.render import setup_render
 from . import fluid
 from .drop import NOT_PHYSICAL, drop_refusal
+from .presets import LIQUID_DEFAULTS as DEFAULTS
 
-DEFAULTS = {
-    "radius": 0.03,
-    "above": 0.3,
-    "speed": 1.0,
-    "seconds": 1.0,
-    "voxel": 0.01,
-    "around": 0.4,
-}
 FLOW = LIQUID_FLOW
 FLUID = "Liquid Domain"
-NOZZLE_HEIGHT = 0.5
+# An inflow thinner than a voxel or two emits nothing.
+NOZZLE_VOXELS = 3
 # The domain's reach over the source: room for the splash.
 SPLASH = 0.1
+FALL = 0.2
+# Voxels deep the surface's collider slab is: a thinner obstacle leaks.
+SLAB_VOXELS = 3
 WATER_IOR = 1.333
 WATER_ROUGHNESS = 0.02
+# A puddle is a sheet a voxel or two thick. Mantaflow's defaults (2 particles
+# a cell, each reaching 1 cell) leave it too sparse to mesh, and it renders as
+# a lace of holes. More particles reaching further, and a smoothed surface,
+# keep it whole.
+PARTICLES_PER_CELL = 4
+PARTICLE_REACH = 2.0
+MESH_SMOOTHING = 3
+# How far past the surface's edge the domain reaches: room for water to
+# fall off the table's edge.
+EDGE = 0.05
+EMPTY = "Liquid Empty"
 
 
 def liquid_refusal(scene, clip):
@@ -63,15 +75,15 @@ def clear_liquid(scene):
     contract.clear(scene, contract.LIQUID)
 
 
-def _nozzle(scene, clip, frame, pixel, radius, above):
-    """A short cylinder of radius above over the surface where pixel on
-    frame, origin bottom left, meets it. Hidden from the render: it only
-    marks where the liquid comes from."""
-    x, y = fluid.surface_point(scene, clip, frame, pixel)
-    mesh = tag(fluid.cylinder("Liquid Pour", radius, radius * NOZZLE_HEIGHT), LIQUID_EMITTER)
+def _nozzle(scene, clip, frame, pixel, radius, above, voxel):
+    """A cylinder of radius, NOZZLE_VOXELS of voxel tall, above over the
+    point where pixel on frame, origin bottom left, meets the set. Hidden
+    from the render: it only marks where the liquid comes from."""
+    x, y, z = set_point(scene, clip, frame, pixel)
+    mesh = tag(fluid.cylinder("Liquid Pour", radius, NOZZLE_VOXELS * voxel), LIQUID_EMITTER)
     obj = tag(bpy.data.objects.new("Liquid Pour", mesh), LIQUID_EMITTER)
     scene.collection.objects.link(obj)
-    obj.location = (x, y, above)
+    obj.location = (x, y, z + above)
     obj.display_type = "WIRE"
     obj.hide_render = True
     return obj
@@ -122,10 +134,43 @@ def _material():
 
 
 def _domain(scene, low, high, count):
-    obj = fluid.domain(scene, FLUID, LIQUID_DOMAIN, low, high, count, "LIQUID", "liquid")
+    obj = fluid.domain(
+        scene, FLUID, LIQUID_DOMAIN, low, high, count, "LIQUID", "liquid", floor=False
+    )
     obj.data.materials.append(_material())
-    obj.modifiers[FLUID].domain_settings.use_mesh = True
+    settings = obj.modifiers[FLUID].domain_settings
+    settings.use_mesh = True
+    settings.particle_number = PARTICLES_PER_CELL
+    settings.particle_radius = PARTICLE_REACH
+    settings.mesh_smoothen_pos = MESH_SMOOTHING
+    settings.mesh_smoothen_neg = MESH_SMOOTHING
+    _hide_empty(obj)
     return obj
+
+
+def _hide_empty(domain):
+    """Drop the domain's mesh on a frame that holds no liquid: Mantaflow
+    then hands back the domain's own box, which would render as a glass
+    cube."""
+    tree = tag(bpy.data.node_groups.new(EMPTY, "GeometryNodeTree"), LIQUID_DOMAIN)
+    tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    nodes, links = tree.nodes, tree.links
+    given = nodes.new("NodeGroupInput")
+    out = nodes.new("NodeGroupOutput")
+    size = nodes.new("GeometryNodeAttributeDomainSize")
+    box = nodes.new("FunctionNodeCompare")
+    box.data_type = "INT"
+    box.operation = "EQUAL"
+    box.inputs["B"].default_value = len(domain.data.vertices)
+    switch = nodes.new("GeometryNodeSwitch")
+    switch.input_type = "GEOMETRY"
+    links.new(given.outputs[0], size.inputs[0])
+    links.new(size.outputs["Point Count"], box.inputs["A"])
+    links.new(box.outputs[0], switch.inputs["Switch"])
+    links.new(given.outputs[0], switch.inputs["False"])
+    links.new(switch.outputs[0], out.inputs[0])
+    domain.modifiers.new(EMPTY, "NODES").node_group = tree
 
 
 def _points(domain):
@@ -136,13 +181,29 @@ def _points(domain):
     points = np.empty(len(mesh.vertices) * 3)
     mesh.vertices.foreach_get("co", points)
     evaluated.to_mesh_clear()
-    points = points.reshape(-1, 3)
-    box = np.empty(len(domain.data.vertices) * 3)
-    domain.data.vertices.foreach_get("co", box)
-    # An empty domain evaluates to its own box.
-    if len(points) == 0 or (points.size == box.size and np.allclose(points.ravel(), box)):
-        return None
-    return points
+    return points.reshape(-1, 3) if len(points) else None
+
+
+def _within_set(low, high):
+    """low and high cut at the sides to EDGE past the surface planes, and
+    the sides cut there: water that runs off the set falls past its edge,
+    and the domain spends no voxels where it never goes."""
+    corners = np.concatenate([fluid.world_corners(s) for s in tagged(SURFACE)])
+    least, most = corners.min(axis=0) - EDGE, corners.max(axis=0) + EDGE
+    cut = [
+        side
+        for side, beyond in (
+            ("left", low[0] < least[0]),
+            ("front", low[1] < least[1]),
+            ("right", high[0] > most[0]),
+            ("back", high[1] > most[1]),
+        )
+        if beyond
+    ]
+    low, high = low.copy(), high.copy()
+    low[:2] = np.maximum(low[:2], least[:2])
+    high[:2] = np.minimum(high[:2], most[:2])
+    return low, high, cut
 
 
 def _surface(scene, domain, low, high, voxel):
@@ -182,19 +243,28 @@ def _surface(scene, domain, low, high, voxel):
     }
 
 
-def _source(scene, clip, at, source, radius, above):
+def _fall(scene, voxel):
+    """How far the domain reaches under the surface: to just past the room
+    floor, or FALL. Liquid runs off the surface's edges and leaves through
+    the open bottom."""
+    room = (stored(scene, PROXY_KEY) or {}).get("room_floor")
+    return room["depth"] + 2 * voxel if room else FALL
+
+
+def _source(scene, clip, at, source, radius, above, voxel):
     if source:
         return fluid.mesh_source(source, "liquid")
     frame, pixel = at
-    return _nozzle(scene, clip, frame, pixel, radius, above)
+    return _nozzle(scene, clip, frame, pixel, radius, above, voxel)
 
 
-def _warnings(scene, liquid, voxel):
+def _warnings(scene, liquid, cut):
     found = [] if units(scene) == METRES else [NOT_PHYSICAL]
     if liquid is None:
         found.append("the domain holds no liquid on any frame")
         return found
-    sides = [s for s in liquid["reaches"] if s != "top"]
+    # Water at a side cut past the set's edge has fallen off the set.
+    sides = [s for s in liquid["reaches"] if s not in ("top", *cut)]
     if liquid["frame"] < scene.frame_end:
         # A sheet thinner than a voxel leaves the grid, so a puddle thins
         # out as it spreads.
@@ -208,8 +278,6 @@ def _warnings(scene, liquid, voxel):
             f"the liquid reaches the domain's {', '.join(sides)} side: raise --around to "
             "keep it from draining there"
         )
-    if liquid["low"] < -voxel:
-        found.append("the liquid sank under the surface: lower the voxel")
     return found
 
 
@@ -229,10 +297,10 @@ def add_liquid(
     render it over the footage.
 
     The liquid pours down at speed for seconds from a disc of radius above
-    over the surface where at, (frame, pixel from the bottom left), meets
+    over the set where at, (frame, pixel from the bottom left), meets
     it, or fills the object named source on the first frame. The domain is
-    a box from the surface up, around the source's path by around at the
-    sides, in voxels of voxel.
+    a box from under the surface up, around the source's path by around at
+    the sides, in voxels of voxel.
 
     Refuses with ValueError, before it changes anything, without a surface,
     with both or neither of at and source, or with settings out of range.
@@ -246,26 +314,31 @@ def add_liquid(
     if source:
         fluid.mesh_source(source, "liquid")
     if at:
-        cast_on_surface(scene, clip, at[0], [at[1]])
+        if radius < voxel:
+            raise ValueError(
+                f"a pour of radius {radius:g} is under a voxel of {voxel:g}, so it emits "
+                "nothing: widen the pour or lower the voxel"
+            )
+        set_point(scene, clip, at[0], at[1])
     clear_liquid(scene)
-    emitter = _source(scene, clip, at, source, radius, above)
+    emitter = _source(scene, clip, at, source, radius, above, voxel)
     emitter_low, emitter_high, moves = fluid.sweep(scene, emitter)
-    low, high = fluid.box(emitter_low, emitter_high, around, SPLASH)
+    low, high = fluid.box(emitter_low, emitter_high, around, SPLASH, -_fall(scene, voxel))
+    low, high, cut = _within_set(low, high)
     count = fluid.resolution(high - low, voxel)
     if source:
         _fill(emitter, moves)
     else:
         _pour(scene, emitter, speed, seconds)
     domain = _domain(scene, low, high, count)
-    colliders = fluid.colliders(emitter)
+    slabs = fluid.slabs(scene, LIQUID_DOMAIN, SLAB_VOXELS * voxel)
+    colliders = fluid.colliders(emitter, slabs)
     started = time.monotonic()
     fluid.bake(domain)
     seconds_baked = time.monotonic() - started
     setup_render(scene, clip)
-    # The plate shows through the water instead of the empty world.
-    scene.cycles.film_transparent_glass = True
     liquid = _surface(scene, domain, low, high, voxel)
-    warnings = _warnings(scene, liquid, voxel)
+    warnings = _warnings(scene, liquid, cut)
     report = {
         "units": units(scene),
         "warning": "; ".join(warnings) or None,

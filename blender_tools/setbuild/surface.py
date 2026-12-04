@@ -15,8 +15,10 @@ from ..core import contract, plane
 from ..core.lens_maps import clip_lens
 from ..core.scene import (
     FOUND_KEY,
+    HOLDOUT_KEY,
     METRES,
     ORIGIN,
+    PROXY_KEY,
     SCALE_KEY,
     SURFACE_KEY,
     camera_matrices,
@@ -543,7 +545,98 @@ def _surface_report(scene, cam, clip, measured):
             "outline": [[round(v * factor, 6) for v in p] for p in measured["outline"]],
         },
         "known_rectangle": measured.get("known_rectangle"),
+        "lowered": round(measured["lowered"]["depth_solve"] * factor, 6)
+        if "lowered" in measured
+        else None,
+        "outlined": measured.get("outlined"),
     }
+
+
+def lower_refusal(scene, clip, depth=None, clicks=None):
+    """Why the surface cannot be lowered, or None."""
+    reason = camera_refusal(scene, clip)
+    if reason:
+        return reason
+    if not stored(scene, SURFACE_KEY):
+        return "Set the surface first"
+    if stored(scene, PROXY_KEY) or stored(scene, HOLDOUT_KEY):
+        return "Lower the surface before the proxies and holdouts: they stand on it"
+    if depth is None and clicks is None:
+        return "give the depth to lower the surface by, or clicks that measure it"
+    try:
+        layout.depth_record(scene, clip, depth, clicks, "the lowered surface")
+    except ValueError as e:
+        return str(e)
+    return None
+
+
+def lower_surface(scene, clip, depth=None, clicks=None):
+    """Move the surface depth down, in the scene's units, or as far down as
+    clicks (frame, edge, below) show: a pixel on the surface's edge and one
+    on what it rests on straight below, origin bottom left.
+
+    Tracks often sit on the top of a stack, a sheet on a folder on a
+    table; lowered onto the table, each object stands on it as its own
+    holdout. A clicked outline is cast again onto the lowered plane.
+    Refuses with ValueError and changes nothing when it cannot run."""
+    reason = lower_refusal(scene, clip, depth, clicks)
+    if reason:
+        raise ValueError(reason)
+    record = layout.depth_record(scene, clip, depth, clicks, "the lowered surface")
+    surface = stored(scene, SURFACE_KEY)
+    measured = surface["measured"]
+    matrix = np.array(measured["matrix"])
+    matrix[2, 3] += record["depth_solve"]
+    measured["matrix"] = matrix.tolist()
+    before = measured.get("lowered", {}).get("depth_solve", 0.0)
+    measured["lowered"] = {**record, "depth_solve": before + record["depth_solve"]}
+    store(scene, SURFACE_KEY, surface)
+    outlined = measured.get("outlined")
+    if outlined:
+        _outline(scene, clip, outlined["frame"], outlined["pixels"])
+    contract.clear(scene, contract.DROP)
+    return orient(scene, clip)["surface"]
+
+
+def outline_refusal(scene, clip, frame, pixels):
+    """Why the surface cannot take the outline clicked, or None."""
+    reason = camera_refusal(scene, clip)
+    if reason:
+        return reason
+    if not stored(scene, SURFACE_KEY):
+        return "Set the surface first"
+    if len(pixels) < 3:
+        return f"Click 3 or more corners of the surface ({len(pixels)} given)"
+    try:
+        cast_on_surface(scene, clip, frame, pixels)
+    except ValueError as e:
+        return str(e)
+    return None
+
+
+def outline_surface(scene, clip, frame, pixels):
+    """Bound the surface by the corners clicked on frame, origin bottom
+    left: a table's edges, where what rolls or flows off falls. A corner
+    off the frame is clicked past its border.
+
+    Refuses with ValueError and changes nothing when it cannot run."""
+    reason = outline_refusal(scene, clip, frame, pixels)
+    if reason:
+        raise ValueError(reason)
+    _outline(scene, clip, frame, pixels)
+    contract.clear(scene, contract.DROP)
+    return orient(scene, clip)["surface"]
+
+
+def _outline(scene, clip, frame, pixels):
+    surface = stored(scene, SURFACE_KEY)
+    measured = surface["measured"]
+    hits = cast_on_surface(scene, clip, frame, pixels)
+    flat = plane.transform(np.array(measured["matrix"]), hits)[:, :2]
+    measured["outline"] = flat[convex_hull_2d(flat.tolist())].tolist()
+    measured["rectangle"] = list(plane.plane_rectangle(flat, 0.0))
+    measured["outlined"] = {"frame": frame, "pixels": [list(map(float, p)) for p in pixels]}
+    store(scene, SURFACE_KEY, surface)
 
 
 def orient(scene, clip):

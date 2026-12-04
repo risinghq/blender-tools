@@ -4,6 +4,8 @@ import json
 
 import bpy
 import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 
 from . import plane, rays
 from .lens_maps import clip_lens
@@ -45,6 +47,8 @@ DROPPED_BEFORE = "cube"
 PROXY = "proxy"
 HOLDOUT = "holdout"
 HOLDOUT_MATTE = "holdout matte"
+# A holdout face whose normal points up this far is its top.
+TOP_NORMAL = 0.9
 RENDER = "render"
 LIGHT = "light"
 SMOKE_DOMAIN = "smoke domain"
@@ -206,11 +210,11 @@ def surface_axes(measured):
     return -axes.T @ matrix[:3, 3], axes
 
 
-def cast_on_surface(scene, clip, frame, pixels):
+def cast_on_surface(scene, clip, frame, pixels, lift=0.0):
     """The points in the solve's space where the rays through pixels on
-    frame, origin bottom left, meet the surface. Refuses with ValueError
-    when there is no surface, the frame has no solved camera or a ray
-    misses the surface."""
+    frame, origin bottom left, meet the surface, or the plane lift solve
+    units above it. Refuses with ValueError when there is no surface, the
+    frame has no solved camera or a ray misses the plane."""
     surface = stored(scene, SURFACE_KEY)
     if not surface:
         raise ValueError("Set the surface first: a clicked point is cast onto it")
@@ -218,6 +222,7 @@ def cast_on_surface(scene, clip, frame, pixels):
     if frame not in cameras:
         raise ValueError(f"frame {frame} has no solved camera")
     centroid, axes = surface_axes(surface["measured"])
+    centroid = centroid + lift * axes[2]
     lens = clip_lens(clip)
     hits = []
     for pixel in pixels:
@@ -227,6 +232,42 @@ def cast_on_surface(scene, clip, frame, pixels):
             raise ValueError(f"the point at {shown} on frame {frame} is not on the surface")
         hits.append(hit)
     return np.array(hits)
+
+
+def world_tree(objects):
+    """A BVH tree of objects' faces in the world, and the name of each
+    face's object."""
+    verts, faces, owners = [], [], []
+    for obj in objects:
+        m = obj.matrix_world
+        base = len(verts)
+        verts += [tuple(m @ v.co) for v in obj.data.vertices]
+        for face in obj.data.polygons:
+            faces.append(tuple(base + i for i in face.vertices))
+            owners.append(obj.name)
+    return (BVHTree.FromPolygons(verts, faces) if faces else None), owners
+
+
+def set_point(scene, clip, frame, pixel):
+    """The scene point where the ray through pixel on frame, origin bottom
+    left, first meets the set: the top of a holdout, or else the surface.
+    Refuses with ValueError where it meets a holdout's side."""
+    surface = plane.transform(scene_matrix(scene), cast_on_surface(scene, clip, frame, [pixel]))[0]
+    tree, owners = world_tree(tagged(HOLDOUT))
+    if tree is None:
+        return surface
+    matrix = camera_matrices(solver_camera(scene, clip), clip)[frame]
+    ray = rays.directions(matrix, clip_lens(clip), [pixel])[0]
+    point, normal, face, _ = tree.ray_cast(Vector(matrix[:3, 3]), Vector(ray))
+    if point is None:
+        return surface
+    if normal.z <= TOP_NORMAL:
+        shown = ", ".join(f"{v:.0f}" for v in pixel)
+        raise ValueError(
+            f"the point at {shown} on frame {frame} is on a side of {owners[face]}: "
+            "click its top or the surface"
+        )
+    return np.array(point)
 
 
 def solved_points(scene, clip):

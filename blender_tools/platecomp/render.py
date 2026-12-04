@@ -10,6 +10,7 @@ from ..core.scene import LIGHT_KEY, RENDER, stored, tag, tagged
 from ..core.sheet import changed, render_sheet, write_video
 from . import render_frames as frame_files
 from .grain_nodes import add_grain, plate_grain
+from .plate_rays import plate_rays
 from .plate_shutter import apply_shutter
 
 SAMPLES = 64
@@ -144,7 +145,8 @@ def setup_render(scene, clip):
     """Cycles with a transparent film, the key light and the world the light
     step fitted or the fixed sun, motion blur at the plate's shutter, the
     passes a comp needs, and the compositor that lays the render over the
-    clip. The surface plane catches the shadows."""
+    clip. The surface plane catches the shadows, and the stand-ins show the
+    plate to reflected and refracted rays."""
     scene.render.engine = "CYCLES"
     scene.cycles.samples = SAMPLES
     scene.cycles.use_denoising = True
@@ -158,6 +160,7 @@ def setup_render(scene, clip):
     if stored(scene, LIGHT_KEY) is None:
         lighting.fixed_light(scene, clip)
     apply_shutter(scene, clip)
+    plate_rays(scene, clip)
     _compositor(scene, clip, plate_grain(scene, clip))
 
 
@@ -188,7 +191,7 @@ def render(scene, passes, comp, first, last, samples, percentage):
     """Render frames first to last: the passes as one multilayer EXR per
     frame in the folder passes, and the composite as PNG frames in comp.
     Each folder's files for those frames are removed first; its other frames
-    stay. The passes, the shutter and the compositor are set up again
+    stay. The passes, the shutter, the plate rays and the compositor are set up again
     first, so a .blend set up before they existed renders them too. The scene's
     settings are restored afterwards.
 
@@ -197,6 +200,7 @@ def render(scene, passes, comp, first, last, samples, percentage):
     passes, comp = Path(passes).resolve(), Path(comp).resolve()
     _passes(scene)
     apply_shutter(scene, scene.active_clip)
+    plate_rays(scene, scene.active_clip)
     tree = _compositor(scene, scene.active_clip, plate_grain(scene, scene.active_clip))
     for folder, (_, suffix) in zip((passes, comp), frame_files.KINDS, strict=True):
         frame_files.clear(folder, suffix, first, last)

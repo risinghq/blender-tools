@@ -8,23 +8,30 @@ bin/render out/clip.blend --frames 1 48
 
 The Liquid over Footage extension does the same in Blender, in the Movie Clip
 Editor's Liquid tab, with Click Pour, Fill Object and Clear Liquid. Both bake
-Mantaflow liquid on a solved clip with a surface. The surface is the floor; the
-proxies, holdouts and dropped bodies are colliders.
+Mantaflow liquid on a solved clip with a surface. The surface plane, the
+proxies, holdouts and dropped bodies are colliders. Water that runs past the
+surface plane's edge falls, onto the room floor proxy when there is one, and
+otherwise out of the domain 0.2 m below the surface. Bound the surface with
+`bin/surface --outline` to give a table its edges.
 
-- `--at F X,Y` pours from above a point clicked on the surface on frame F, from
-  the top left. `--radius` sets the stream's radius and `--above` how high it
-  starts over the surface, in metres. It pours down at `--speed` metres a second
-  for `--seconds` from the first frame, then stops.
+- `--at F X,Y` pours from above a point clicked on the set
+  ([Holdouts](set-from-footage.md#holdouts)) on frame F, from the top left.
+  `--radius` sets the stream's radius and `--above` how high it starts over that
+  point, in metres. It pours down at `--speed` metres a second for `--seconds`
+  from the first frame, then stops.
 - `--object NAME` fills that closed mesh with water on the first frame and hides
   it from the render. A moving object hands its velocity to the water.
-- The domain reaches `--around` past the source's path at the sides. Its sides
-  are open, so water that reaches them drains away as off a table's edge.
-- `--voxel` is the cell size: 0.01 m is the default, and 0.02 m bakes about
-  eight times faster to try a pour.
-- `--preset draft` sets a voxel of 0.02, and `--preset final` one of 0.01. The
+- The domain reaches `--around` past the source's path at the sides, and no more
+  than 5 cm past the surface's edges. Its sides are open, so water that reaches
+  them drains away as off a table's edge. The report warns when water reaches a
+  side that `--around` set, as it should have room to spread there.
+- `--voxel` is the cell size: 0.005 m is the default, and 0.01 m bakes about
+  eight times faster to try a pour. A puddle of water stands about 5 mm deep, so
+  a coarser grid loses it. A pour narrower than a voxel is refused, as it would
+  emit nothing.
+- `--preset draft` sets a voxel of 0.01, and `--preset final` one of 0.004. The
   flags given with it win. The Liquid tab lists the same presets in its header.
 - The bake goes to `clip-liquid/` beside the `.blend`. The water is a glass-like
-  mesh, and the render shows the footage through it.
-- Water that spreads thinner than a voxel leaves the simulation, so a short pour
-  is gone once it has spread out. The report names the last frame that holds
-  water; pour for longer or lower the voxel to keep a puddle.
+  mesh that refracts the footage under it. The report names the last frame that
+  holds water. A sheet thinner than two voxels breaks into beads as it spreads,
+  so a pour looks best while it still runs, before the puddle thins.

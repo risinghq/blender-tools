@@ -110,14 +110,14 @@ def _circle_entry(origin, ray, centre, radius):
     return t if t > 0 else None
 
 
-def top_height(origin, ray, shape):
-    """The height at which the ray from origin along ray, in the surface's
-    frame, enters the side of the upright object over shape: the near top
-    edge the ray was clicked through. shape is ("box", corners) or
-    ("cylinder", (centre, radius)).
+def top_height(origin, ray, shape, base=0.0):
+    """The height over base at which the ray from origin along ray, in the
+    surface's frame, enters the side of the upright object over shape, whose
+    bottom is base above the surface: the near top edge the ray was clicked
+    through. shape is ("box", corners) or ("cylinder", (centre, radius)).
 
     Refuses with ValueError when the ray misses the side, starts inside the
-    footprint, or meets it at or below the surface."""
+    footprint, or meets it at or below the object's bottom."""
     origin, ray = np.asarray(origin, float), np.asarray(ray, float)
     kind, footprint = shape
     if kind == "box":
@@ -126,9 +126,9 @@ def top_height(origin, ray, shape):
         t = _circle_entry(origin, ray, *footprint)
     if t is None:
         raise ValueError("the top click is not above the footprint as the camera sees it")
-    height = float(origin[2] + t * ray[2])
+    height = float(origin[2] + t * ray[2]) - base
     if height <= 0:
-        raise ValueError("the top click meets the object at or below the surface")
+        raise ValueError("the top click meets the object at or below its bottom")
     return height
 
 

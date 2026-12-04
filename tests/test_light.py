@@ -375,6 +375,38 @@ def test_reference_calibration_counts_a_lamp_the_scene_already_has(ground, room_
     assert min(reference["other"]) > 0, reference
 
 
+def test_reference_on_a_holdout_top_sets_its_card_on_that_top(ground, room_clip):
+    truth = json.loads((room_clip / "truth.json").read_text())
+    index = truth["room"]["box"]
+    blend, _ = oriented(ground, "room-top")
+    out = steps(
+        blend,
+        box_holdout(truth, index),
+        ["footage", str(room_clip / "f_0001.png")],
+        ["cameras"],
+        ["save", "room-top-lit.blend"],
+    )
+    assert all("result" in o for o in out), out
+    _, scale, _ = scene_from_truth(truth, out[-2]["result"])
+    _, _, corners = true_box(truth, index)
+    top = corners[4:8]
+    ring = top + CARD_INSET * (top.mean(axis=0) - top)
+    frame = seen_on(truth, ring)[0]
+    report = done(
+        "light",
+        blend.with_name("room-top-lit.blend"),
+        "--environment",
+        "--reference",
+        frame,
+        *map(point_arg, true_pixels(truth, frame, ring)),
+        "--albedo",
+        truth["room"]["albedo"],
+    )
+    reference = report["reference"]
+    assert reference["height"] == pytest.approx(scale * top[0, 2], rel=0.1), reference
+    assert max(abs(v) for v in reference["difference_pct"]) <= 100 * COLOUR_SHARE, reference
+
+
 def test_soft_light_grounds_and_shapes_a_cube_like_the_real_box(ground, room_clip):
     """No frame sees the room's window, so the baked environment holds its
     light but not its direction: the darkening at the base is compared

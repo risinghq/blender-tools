@@ -80,7 +80,7 @@ AFTER_SOLVE = (SETUP, LAYOUT, LIGHT_STEP, DROP, SMOKE, SAND_STEP, LIQUID, DRAPE_
 OWNED = ("objects", "collections", "worlds", "images", "actions", "node_groups")
 # Removed with the step once nothing else uses them: a user may have given
 # a tagged material or mesh to an object of their own.
-SHARED = ("meshes", "lights", "materials")
+SHARED = ("meshes", "lights", "materials", "textures")
 
 
 def _tagged(kinds, roles):

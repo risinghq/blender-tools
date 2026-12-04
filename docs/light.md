@@ -68,10 +68,11 @@ light is 10° across, as seen from the middle of the shadows.
 ## Colour and level
 
 `--reference F X,Y X,Y X,Y ...` is a frame and 3 or more points around a region
-of a white or grey surface on the surface plane, such as a sheet of paper. The
-command samples the plate inside it on up to 12 frames, spread over the frames
-that show all of it clear of the holdouts. It reads them in the colour space
-that `plate.json` names, or the clip's own for a clip that is not a plate.
+of a white or grey surface, such as a sheet of paper, on the surface plane or on
+the top of one holdout. The command samples the plate inside it on up to 12
+frames, spread over the frames that show all of it clear of the holdouts. It
+reads them in the colour space that `plate.json` names, or the clip's own for a
+clip that is not a plate.
 
 It then renders a CG card of `--albedo` (default 0.8) over the region in Cycles.
 In shadows mode it sets the key's colour and strength so that the key alone

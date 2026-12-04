@@ -12,8 +12,8 @@ square sheet of cloth on a solved clip with a surface and bake it with Blender's
 Geometry Nodes cloth. The surface, the proxies, the holdouts and the dropped
 bodies are colliders.
 
-- `--at F X,Y` drops the sheet from `--above` over a point clicked on the
-  surface on frame F, from the top left.
+- `--at F X,Y` drops the sheet from `--above` over a point clicked on the set
+  ([Holdouts](set-from-footage.md#holdouts)) on frame F, from the top left.
 - `--object NAME` drops it from `--above` over that mesh's top on the first
   frame. The mesh becomes a collider, and the cloth rests on it.
 - `--size` is the sheet's side and `--cell` its cell size, in metres. 0.01 m is

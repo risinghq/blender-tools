@@ -1,11 +1,14 @@
-"""Smoke over the footage: an emitter on the surface or an object of the
+"""Smoke over the footage: an emitter on the set or an object of the
 scene, a Mantaflow gas domain around it, the proxies, holdouts and dropped
 bodies as colliders, its bake, and the render that lays it over the plate."""
 
 import time
 
+import bmesh
 import bpy
 import numpy as np
+from bpy_extras.anim_utils import action_get_channelbag_for_slot
+from mathutils import Vector
 
 from ..core import contract
 from ..core.lens_maps import clip_lens
@@ -16,7 +19,7 @@ from ..core.scene import (
     SMOKE_FLOW,
     SMOKE_KEY,
     camera_matrices,
-    cast_on_surface,
+    set_point,
     solver_camera,
     store,
     tag,
@@ -25,17 +28,9 @@ from ..core.scene import (
 from ..platecomp.render import setup_render
 from . import fluid, placement
 from .drop import NOT_PHYSICAL, drop_refusal
+from .presets import SMOKE_DEFAULTS as DEFAULTS
 
 KINDS = {"smoke": "SMOKE", "fire": "FIRE", "both": "BOTH"}
-DEFAULTS = {
-    "kind": "smoke",
-    "radius": 0.05,
-    "voxel": 0.01,
-    "around": 0.2,
-    "above": 0.6,
-    "density": 20.0,
-    "noise": True,
-}
 FLOW = SMOKE_FLOW
 FLUID = "Smoke Domain"
 EMITTER_HEIGHT = 0.5
@@ -48,16 +43,59 @@ NOISE_SCALE = 2
 CLEAR = 0.01
 SMOKE_COLOUR = (0.8, 0.8, 0.8, 1.0)
 # Smoke from a fire is soot, dark enough to read over pale footage.
-SOOT_COLOUR = (0.12, 0.12, 0.12, 1.0)
+SOOT_COLOUR = (0.03, 0.03, 0.03, 1.0)
 # The flame glows from the domain's flame grid through this ramp. Blackbody
 # reads the temperature grid, which at a tabletop domain's scale lights only a
-# few pixels. A flame under the first stop is spent and stays dark.
+# few pixels. A flame under the first stop is spent and stays dark, so the
+# tongues end in a sharp edge rather than a glowing haze.
 FLAME_RAMP = (
-    (0.3, (0.0, 0.0, 0.0, 1.0)),
-    (0.5, (1.0, 0.25, 0.02, 1.0)),
-    (0.9, (1.0, 0.75, 0.3, 1.0)),
+    (0.45, (0.0, 0.0, 0.0, 1.0)),
+    (0.52, (0.6, 0.08, 0.0, 1.0)),
+    (0.65, (1.0, 0.3, 0.02, 1.0)),
+    (0.85, (1.0, 0.7, 0.2, 1.0)),
+    (0.97, (1.0, 0.92, 0.6, 1.0)),
 )
-FLAME_STRENGTH = 30.0
+# Bright enough that the flame's core clips to a yellow white, as a real
+# flame's does on camera, and its tips stay orange.
+FLAME_STRENGTH = 400.0
+# Emission only adds light, and orange added to white paper clips to white.
+# The flame also absorbs what lies behind it from the camera, up to
+# FLAME_OPACITY per unit of length where the flame grid reaches FLAME_OPAQUE,
+# so its own colour shows over pale footage.
+FLAME_OPACITY = 120.0
+FLAME_OPAQUE = 0.7
+# How hot a flame burns in the flame grid depends on the fuel, the voxel and
+# the burning rate, and a small fire peaks under the ramp's first stop. The
+# ramp reads the grid scaled by this node to the peak of FLAME_SAMPLES frames
+# across the bake.
+FLAME_GAIN = "Flame Gain"
+FLAME_SAMPLES = 12
+# A flame's volume lights the set only through rays that happen to hit it.
+# A glowing ball in its lower third, unseen by the camera, lights the
+# surface around it at FLAME_GLOW in a flame's colour and flickers by
+# FLAME_FLICKER of that over a few frames. A lamp would not do: the shadow
+# catcher counts lamps as the plate's own light, so a lamp's light never
+# reaches the comp. A small flame barely lights a daylit set, and a
+# brighter glow turns white paper flat white.
+FLAME_GLOW = 8.0
+FLAME_COLOUR = (1.0, 0.42, 0.1, 1.0)
+FLAME_LIGHT_HEIGHT = 0.03
+FLAME_FLICKER = 0.4
+FLICKER_FRAMES = 2.0
+# A fire's domain: fuel that burns slowly enough to reach a hand's height,
+# with mild curl in the flame, so it rises as one body whose tip breaks into
+# tongues, and little soot.
+FIRE_DOMAIN = {
+    "vorticity": 0.1,
+    "flame_vorticity": 0.6,
+    "burning_rate": 1.2,
+    "flame_smoke": 0.4,
+    "use_dissolve_smoke": True,
+    "dissolve_speed": 30,
+}
+# A fire's flow: warm fuel over the whole emitter, sampled twice a frame so a
+# flame does not pulse with the frame rate.
+FIRE_FLOW = {"temperature": 1.0, "subframes": 2, "fuel_amount": 1.0}
 
 
 def smoke_refusal(scene, clip):
@@ -82,14 +120,13 @@ def clear_smoke(scene):
 
 
 def _clicked_emitter(scene, clip, frame, pixel, radius):
-    """A disc of radius on the surface where pixel on frame, origin bottom
-    left, meets it. Hidden from the render: it only marks where smoke
-    comes from."""
-    x, y = fluid.surface_point(scene, clip, frame, pixel)
+    """A disc of radius where pixel on frame, origin bottom left, meets the
+    set. Hidden from the render: it only marks where smoke comes from."""
+    point = set_point(scene, clip, frame, pixel)
     mesh = tag(fluid.cylinder("Smoke Emitter", radius, radius * EMITTER_HEIGHT), SMOKE_EMITTER)
     obj = tag(bpy.data.objects.new("Smoke Emitter", mesh), SMOKE_EMITTER)
     scene.collection.objects.link(obj)
-    obj.location = (x, y, 0.0)
+    obj.location = point.tolist()
     obj.display_type = "WIRE"
     obj.hide_render = True
     return obj
@@ -106,7 +143,15 @@ def _flow(obj, kind, moving):
     flow.surface_distance = SURFACE_DISTANCE
     # A falling body leaves its smoke moving with it, as a real one does.
     flow.use_initial_velocity = moving
+    if kind != "smoke":
+        _fuel(flow)
     return modifier
+
+
+def _fuel(flow):
+    """Set the flow's fuel."""
+    for name, value in FIRE_FLOW.items():
+        setattr(flow, name, value)
 
 
 def _material(kind, density):
@@ -120,26 +165,89 @@ def _material(kind, density):
     volume.inputs["Color"].default_value = SMOKE_COLOUR if kind == "smoke" else SOOT_COLOUR
     volume.inputs["Density"].default_value = density
     if kind != "smoke":
-        _flame(tree, volume)
+        _flame(tree, volume, out)
+        # Linear reads the grid's voxels as grain at a flame's edge, and
+        # cubic gives it a real flame's smooth tongues.
+        mat.cycles.volume_interpolation = "CUBIC"
     return mat
 
 
-def _flame(tree, volume):
+def _flame(tree, volume, out):
     flame = tree.nodes.new("ShaderNodeAttribute")
     flame.attribute_name = "flame"
-    flame.location = (-800, -200)
+    flame.location = (-1000, -200)
+    gain = tree.nodes.new("ShaderNodeMath")
+    gain.name = FLAME_GAIN
+    gain.operation = "MULTIPLY"
+    gain.inputs[1].default_value = 1.0
+    gain.location = (-800, -200)
+    tree.links.new(flame.outputs["Fac"], gain.inputs[0])
     ramp = tree.nodes.new("ShaderNodeValToRGB")
     ramp.location = (-600, -200)
     stops = ramp.color_ramp.elements
-    stops.new(0.0)
+    for _ in FLAME_RAMP[2:]:
+        stops.new(0.0)
     # Blender re-sorts the stops when one moves; filling them from the last
     # keeps each one in place.
     for stop, (position, colour) in reversed(list(zip(stops, FLAME_RAMP, strict=True))):
         stop.position = position
         stop.color = colour
-    tree.links.new(flame.outputs["Fac"], ramp.inputs["Fac"])
+    tree.links.new(gain.outputs["Value"], ramp.inputs["Fac"])
     tree.links.new(ramp.outputs["Color"], volume.inputs["Emission Color"])
     volume.inputs["Emission Strength"].default_value = FLAME_STRENGTH
+    opacity = tree.nodes.new("ShaderNodeMapRange")
+    opacity.location = (-600, -500)
+    opacity.inputs["From Min"].default_value = FLAME_RAMP[0][0]
+    opacity.inputs["From Max"].default_value = FLAME_OPAQUE
+    opacity.inputs["To Max"].default_value = FLAME_OPACITY
+    tree.links.new(gain.outputs["Value"], opacity.inputs["Value"])
+    absorb = tree.nodes.new("ShaderNodeVolumeAbsorption")
+    absorb.location = (-300, -400)
+    absorb.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    tree.links.new(opacity.outputs["Result"], absorb.inputs["Density"])
+    both = tree.nodes.new("ShaderNodeAddShader")
+    tree.links.new(volume.outputs["Volume"], both.inputs[0])
+    tree.links.new(absorb.outputs["Volume"], both.inputs[1])
+    tree.links.new(both.outputs[0], out.inputs["Volume"])
+
+
+def _flame_light(scene, emitter, radius):
+    """A flickering glowing ball of half radius in the flame's lower third,
+    unseen by the camera and carried with the emitter."""
+    mesh = tag(bpy.data.meshes.new("Flame Light"), SMOKE_EMITTER)
+    shape = bmesh.new()
+    bmesh.ops.create_icosphere(shape, subdivisions=2, radius=radius / 2)
+    shape.to_mesh(mesh)
+    shape.free()
+    mat = tag(bpy.data.materials.new("Flame Light"), SMOKE_EMITTER)
+    tree = mat.node_tree
+    tree.nodes.clear()
+    glow = tree.nodes.new("ShaderNodeEmission")
+    glow.inputs["Color"].default_value = FLAME_COLOUR
+    strength = glow.inputs["Strength"]
+    strength.default_value = FLAME_GLOW
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (300, 0)
+    tree.links.new(glow.outputs["Emission"], out.inputs["Surface"])
+    mesh.materials.append(mat)
+    obj = tag(bpy.data.objects.new("Flame Light", mesh), SMOKE_EMITTER)
+    scene.collection.objects.link(obj)
+    obj.visible_camera = False
+    obj.visible_shadow = False
+    corners = np.array([emitter.matrix_world @ Vector(c) for c in emitter.bound_box])
+    centre = corners.mean(axis=0)
+    centre[2] = corners[:, 2].max() + FLAME_LIGHT_HEIGHT
+    obj.parent = emitter
+    obj.matrix_parent_inverse = emitter.matrix_world.inverted()
+    obj.location = centre.tolist()
+    strength.keyframe_insert("default_value", frame=scene.frame_start)
+    animation = tree.animation_data
+    tag(animation.action, SMOKE_EMITTER)
+    curve = action_get_channelbag_for_slot(animation.action, animation.action_slot).fcurves[0]
+    flicker = curve.modifiers.new("NOISE")
+    flicker.scale = FLICKER_FRAMES
+    flicker.strength = 2 * FLAME_FLICKER * FLAME_GLOW
+    return obj
 
 
 def _domain(scene, low, high, count, kind, density, noise):
@@ -150,15 +258,22 @@ def _domain(scene, low, high, count, kind, density, noise):
     domain.use_noise = noise
     domain.noise_scale = NOISE_SCALE
     domain.use_speed_vectors = True
+    if kind != "smoke":
+        for name, value in FIRE_DOMAIN.items():
+            setattr(domain, name, value)
+        # The Flame Light lights the set. A flame volume that other rays saw
+        # would light it a second time, as noise at these sample counts.
+        for ray in ("diffuse", "glossy", "transmission", "volume_scatter", "shadow"):
+            setattr(obj, f"visible_{ray}", False)
     return obj
 
 
-def _density(scene, domain):
-    """The domain's density on the current frame as a (z, y, x) array, at the
-    noise's resolution when noise is on."""
+def _grid(domain, name="density_grid"):
+    """The domain's grid name on the current frame as a (z, y, x) array, at
+    the noise's resolution when noise is on."""
     graph = bpy.context.evaluated_depsgraph_get()
     settings = domain.evaluated_get(graph).modifiers[FLUID].domain_settings
-    grid = np.array(settings.density_grid, float)
+    grid = np.array(getattr(settings, name), float)
     rx, ry, rz = settings.domain_resolution
     if not grid.size:
         return np.zeros((rz, ry, rx))
@@ -172,7 +287,7 @@ def _plume(scene, domain, low, high):
     frame = scene.frame_current
     scene.frame_set(scene.frame_end)
     try:
-        density = _density(scene, domain)
+        density = _grid(domain)
     finally:
         scene.frame_set(frame)
     filled = density > CLEAR
@@ -190,6 +305,27 @@ def _plume(scene, domain, low, high):
         "back": filled[:, -2:].any(),
     }
     return {"top": round(float(top), 4), "reaches": [k for k, v in edges.items() if v]}
+
+
+def _flame_peak(scene, domain):
+    """The flame grid's highest value over FLAME_SAMPLES frames across the
+    bake."""
+    frame = scene.frame_current
+    frames = np.linspace(scene.frame_start, scene.frame_end, FLAME_SAMPLES).round()
+    try:
+        peaks = []
+        for f in frames:
+            scene.frame_set(int(f))
+            peaks.append(_grid(domain, "flame_grid").max(initial=0.0))
+    finally:
+        scene.frame_set(frame)
+    return float(max(peaks))
+
+
+def _scale_flame(domain, peak):
+    """Scale the flame grid the material reads so peak meets the ramp's top."""
+    tree = domain.data.materials[0].node_tree
+    tree.nodes[FLAME_GAIN].inputs[1].default_value = 1.0 / peak if peak > CLEAR else 1.0
 
 
 def _top_in_view(scene, clip, emitter_low, emitter_high, high):
@@ -225,7 +361,7 @@ def add_smoke(
     """Replace the smoke with a new plume, bake it and set the scene up to
     render it over the footage.
 
-    The plume comes from a disc of radius on the surface where at, (frame,
+    The plume comes from a disc of radius on the set where at, (frame,
     pixel from the bottom left), meets it, or from the object named source.
     The domain is a box from the surface up, around the emitter's path by
     around at the sides and above over its top, in voxels of voxel.
@@ -242,13 +378,15 @@ def add_smoke(
     if source:
         fluid.mesh_source(source, "smoke")
     if at:
-        cast_on_surface(scene, clip, at[0], [at[1]])
+        set_point(scene, clip, at[0], at[1])
     clear_smoke(scene)
     emitter = _emitter(scene, clip, at, source, radius)
     emitter_low, emitter_high, moves = fluid.sweep(scene, emitter)
     low, high = fluid.box(emitter_low, emitter_high, around, above)
     count = fluid.resolution(high - low, voxel)
     _flow(emitter, kind, moves)
+    if kind != "smoke":
+        _flame_light(scene, emitter, radius)
     domain = _domain(scene, low, high, count, kind, density, noise)
     colliders = fluid.colliders(emitter)
     started = time.monotonic()
@@ -259,6 +397,10 @@ def add_smoke(
     # smoke renders sooty over a lit room.
     scene.cycles.volume_bounces = scene.cycles.max_bounces
     plume = _plume(scene, domain, low, high)
+    flame_peak = None
+    if kind != "smoke":
+        flame_peak = round(_flame_peak(scene, domain), 4)
+        _scale_flame(domain, flame_peak)
     shown = _top_in_view(scene, clip, emitter_low, emitter_high, high)
     metric = units(scene) == METRES
     warnings = [] if metric else [NOT_PHYSICAL]
@@ -293,6 +435,7 @@ def add_smoke(
         "frames": [scene.frame_start, scene.frame_end],
         "bake_seconds": round(seconds, 1),
         "plume": plume,
+        "flame_peak": flame_peak,
         "top_in_view": len(shown),
     }
     store(scene, SMOKE_KEY, report)

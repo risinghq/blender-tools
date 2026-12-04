@@ -17,3 +17,7 @@ Animation in Blender writes the same EXRs.
   through `cap`, with the smoke or liquid cache and the images the file reads
   sent once to each host. A host that fails stops, and the others render its
   batch. `--batch N` sets the frames in a batch.
+- Water, glass and chrome see the footage. A ray they bend or reflect onto the
+  surface, a proxy or a holdout shows the plate where the camera saw that point.
+  A ray that misses them, as through water falling off the table's edge, shows
+  the plate on a backdrop far in front of the camera.

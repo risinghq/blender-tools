@@ -67,7 +67,7 @@ def test_extension_installs_from_the_built_repository_and_tracks_the_open_clip(
     assert steps["drop"]["size"] == pytest.approx(0.016)
     # warp and newton load from the wheels the Sand archive carries.
     sand = steps["sand"]
-    assert sand["voxel"] == 0.04 and sand["below_surface"] == 0, sand
+    assert sand["voxel"] == 0.01 and sand["below_surface"] == 0, sand
     proxies = [p["object"] for p in steps["proxies"]["planes"]]
     proxies.append(steps["proxies"]["room_floor"]["object"])
     dropped = [c["name"] for c in steps["drop"]["cubes"]]

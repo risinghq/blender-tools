@@ -36,7 +36,7 @@ ADDONS = {
     "set_from_footage": ["core", "setbuild"],
     "light_match": ["core", "lightmatch"],
     "drop": ["core", "simulate", "platecomp"],
-    "planar_insert": ["core", "planar"],
+    "planar_insert": ["core", "planar", "platecomp"],
     "smoke": ["core", "simulate", "platecomp"],
     "sand": ["core", "simulate", "platecomp"],
     "liquid": ["core", "simulate", "platecomp"],

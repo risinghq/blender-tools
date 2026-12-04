@@ -1,6 +1,5 @@
-"""What Smoke and Liquid share: a Mantaflow domain box standing on the
-surface around an emitter's path, the set as its colliders, its cache folder
-and its bake.
+"""What Smoke and Liquid share: a Mantaflow domain box around an emitter's
+path, the set as its colliders, its cache folder and its bake.
 
 Mantaflow simulates in the domain's size in metres, so a domain built at the
 scale's units moves as fast as the real thing."""
@@ -13,14 +12,12 @@ import bmesh
 import bpy
 import numpy as np
 
-from ..core import plane
 from ..core.scene import (
     DROPPED,
     FLUID_COLLIDER,
     HOLDOUT,
     PROXY,
-    cast_on_surface,
-    scene_matrix,
+    SURFACE,
     tag,
     tagged,
 )
@@ -42,13 +39,6 @@ def cylinder(name, radius, height):
     return mesh
 
 
-def surface_point(scene, clip, frame, pixel):
-    """Where pixel on frame, origin bottom left, meets the surface, as the
-    scene's x and y."""
-    hit = plane.transform(scene_matrix(scene), cast_on_surface(scene, clip, frame, [pixel]))[0]
-    return float(hit[0]), float(hit[1])
-
-
 def mesh_source(name, kind):
     """The mesh object named name, or ValueError."""
     obj = bpy.data.objects.get(name)
@@ -59,7 +49,7 @@ def mesh_source(name, kind):
     return obj
 
 
-def _world_corners(obj):
+def world_corners(obj):
     m = np.array(obj.matrix_world)
     return np.array(obj.bound_box) @ m[:3, :3].T + m[:3, 3]
 
@@ -72,7 +62,7 @@ def sweep(scene, obj):
     try:
         for f in range(scene.frame_start, scene.frame_end + 1):
             scene.frame_set(f)
-            corners.append(_world_corners(obj))
+            corners.append(world_corners(obj))
     finally:
         scene.frame_set(frame)
     every = np.concatenate(corners)
@@ -80,10 +70,10 @@ def sweep(scene, obj):
     return every.min(axis=0), every.max(axis=0), moves
 
 
-def box(low, high, around, above):
+def box(low, high, around, above, floor=0.0):
     """The domain's low and high corners: low to high grown by around at the
-    sides and above over the top, its floor on the surface."""
-    low = np.array([low[0] - around, low[1] - around, 0.0])
+    sides and above over the top, its floor at floor."""
+    low = np.array([low[0] - around, low[1] - around, floor])
     high = np.array([high[0] + around, high[1] + around, high[2] + above])
     return low, high
 
@@ -101,10 +91,11 @@ def resolution(size, voxel):
     return max(count, 8)
 
 
-def domain(scene, name, role, low, high, count, kind, suffix):
+def domain(scene, name, role, low, high, count, kind, suffix, floor=True):
     """A box object from low to high with a Fluid domain modifier named name
     of kind, its cache in the folder beside the .blend named for it and
-    suffix, and its open sides."""
+    suffix, and its open sides. The bottom stops the fluid when floor is
+    True, and lets it fall out otherwise."""
     mesh = tag(bpy.data.meshes.new(name), role)
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
@@ -122,9 +113,8 @@ def domain(scene, name, role, low, high, count, kind, suffix):
     settings = modifier.domain_settings
     settings.domain_type = kind
     settings.resolution_max = count
-    # The surface stops the fluid at the domain's floor; the other sides let
-    # it leave, as open air does.
-    settings.use_collision_border_bottom = True
+    # The other sides let the fluid leave, as open air does.
+    settings.use_collision_border_bottom = floor
     for side in SIDES:
         setattr(settings, f"use_collision_border_{side}", False)
     settings.cache_type = "ALL"
@@ -136,16 +126,12 @@ def domain(scene, name, role, low, high, count, kind, suffix):
     return obj
 
 
-def colliders(emitter):
-    """The proxies, holdouts and dropped bodies, but the emitter, as
+def colliders(emitter, extra=()):
+    """The proxies, holdouts, dropped bodies and extra, but the emitter, as
     effectors the fluid flows around. A body that already emits a fluid
-    stays out.
-
-    The domain's colliding floor is the surface. The surface as a plane
-    effector fills an obstacle layer over it that walls in an emitter
-    standing on it, and the fluid never leaves that layer."""
+    stays out."""
     found = []
-    for obj in tagged(PROXY) + tagged(HOLDOUT) + tagged(DROPPED):
+    for obj in tagged(PROXY) + tagged(HOLDOUT) + tagged(DROPPED) + list(extra):
         if obj == emitter or obj.type != "MESH":
             continue
         fluid = next((m for m in obj.modifiers if m.type == "FLUID"), None)
@@ -160,6 +146,34 @@ def colliders(emitter):
         if fluid.name == FLUID_COLLIDER:
             found.append(obj)
     return found
+
+
+def slabs(scene, role, thickness):
+    """A closed slab under each surface plane, thickness deep, hidden from
+    the render and tagged role. A plane collider fills an obstacle layer on
+    both sides that traps fluid landing on it; a slab is solid only below
+    the surface, so fluid runs over it and off its edges."""
+    made = []
+    for surface in tagged(SURFACE):
+        mesh = tag(bpy.data.meshes.new(f"{surface.name} Slab"), role)
+        bm = bmesh.new()
+        bm.from_mesh(surface.data)
+        bm.transform(surface.matrix_world)
+        bottom = bmesh.ops.extrude_face_region(bm, geom=bm.faces[:])["geom"]
+        bmesh.ops.translate(
+            bm,
+            vec=(0, 0, -thickness),
+            verts=[v for v in bottom if isinstance(v, bmesh.types.BMVert)],
+        )
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = tag(bpy.data.objects.new(mesh.name, mesh), role)
+        scene.collection.objects.link(obj)
+        obj.display_type = "WIRE"
+        obj.hide_render = True
+        made.append(obj)
+    return made
 
 
 def _flat(obj):

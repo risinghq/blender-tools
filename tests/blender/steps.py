@@ -13,7 +13,8 @@ the same shot, and "save" writes a copy beside the file.
 "gravity" sets the scene's gravity, "place" takes a dropped body out of
 the simulation and stands it on the surface at a point, "fall" moves one
 past the surface's edge and bakes the drop again, "matte" stands a
-grey diffuse cube on the surface, "lamp" adds a sun of the scene's own,
+grey diffuse cube on the surface, "grainless" sets the render up with
+no grain, "lamp" adds a sun of the scene's own,
 not the light step's, "pixels" projects points through the
 scene camera, "render" writes
 frames of the composite, with objects hidden from it, and "lowest" gives
@@ -44,6 +45,7 @@ from blender_tools.core.scene import (  # noqa: E402
     DROP_KEY,
     DROPPED,
     DROPPED_BEFORE,
+    GRAIN_KEY,
     ROLE_KEY,
     SCALE_KEY,
     SURFACE,
@@ -53,6 +55,7 @@ from blender_tools.core.scene import (  # noqa: E402
     tag,
     tagged,
 )
+from blender_tools.platecomp.grain_nodes import plate_grain  # noqa: E402
 from blender_tools.platecomp.render import setup_render  # noqa: E402
 from blender_tools.setbuild.densify import densify  # noqa: E402
 from blender_tools.setbuild.layout import add_holdout, remove_holdout, set_proxies  # noqa: E402
@@ -197,13 +200,13 @@ def leftovers(scene, clip):
     }
 
 
-def holdout(scene, clip, frame, pixels, shape, height=None, top=None, name=None):
+def holdout(scene, clip, frame, pixels, shape, height=None, top=None, name=None, on=None):
     """add_holdout on clicks given in pixels from the top left."""
     flip = clip.size[1]
     pixels = [(x, flip - y) for x, y in pixels]
     if top is not None:
         top = (top[0], (top[1][0], flip - top[1][1]))
-    return add_holdout(scene, clip, frame, pixels, shape, height, top, name)
+    return add_holdout(scene, clip, frame, pixels, shape, height, top, name, on)
 
 
 def gravity(scene, clip, vector):
@@ -259,6 +262,28 @@ def matte(scene, clip, name, point, size, turn, albedo):
     obj.rotation_euler = (0.0, 0.0, turn)
     setup_render(scene, clip)
     return obj.name
+
+
+def glass(scene, clip, name):
+    """Turn the object name into clear glass that bends no ray: IOR 1,
+    roughness 0. Through it a ray goes on to what lies behind unchanged."""
+    mat = bpy.data.objects[name].active_material
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Base Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    bsdf.inputs["Transmission Weight"].default_value = 1.0
+    bsdf.inputs["Roughness"].default_value = 0.0
+    bsdf.inputs["IOR"].default_value = 1.0
+    output = nodes.new("ShaderNodeOutputMaterial")
+    mat.node_tree.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
+
+
+def grainless(scene, clip):
+    """Store a grain of no amplitude for the clip's footage and set the
+    render up again, so the comp adds no grain to the CG."""
+    store(scene, GRAIN_KEY, {**plate_grain(scene, clip), "amplitude": 0.0})
+    setup_render(scene, clip)
 
 
 def masks(scene, clip, paths):
@@ -442,6 +467,8 @@ STEPS = {
     "place": place,
     "fall": fall,
     "matte": matte,
+    "glass": glass,
+    "grainless": grainless,
     "pixels": pixels,
     "masks": masks,
     "holdout_matte": holdout_matte,

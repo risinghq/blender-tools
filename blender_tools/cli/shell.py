@@ -10,7 +10,17 @@ from ..core import job as jobs
 from ..core.runner import binary, host_path
 from ..lightmatch.references import REFERENCES
 from ..setbuild.lengths import PRESETS, RECTANGLES
-from ..simulate.presets import DRAPE, DROP, LIQUID, SAND, SMOKE
+from ..simulate.presets import (
+    DRAPE,
+    DRAPE_DEFAULTS,
+    DROP,
+    LIQUID,
+    LIQUID_DEFAULTS,
+    SAND,
+    SAND_DEFAULTS,
+    SMOKE,
+    SMOKE_DEFAULTS,
+)
 from . import fleet_render
 
 DROP_DEFAULTS = {"count": 12, "size": 0.1, "height": 0.5, "seed": 1}
@@ -21,34 +31,35 @@ PREVIEW_DEFAULTS = {"samples": 16, "percentage": 50}
 RENDER_DEFAULTS = {"samples": 64, "percentage": 100}
 REFERENCE_DEFAULTS = {"albedo": 0.8, "ambient": 0.3}
 SMOKE_KINDS = ("smoke", "fire", "both")
-SMOKE_DEFAULTS = {
-    "radius": (0.05, "the clicked emitter's radius in the scene's units"),
-    "voxel": (0.01, "the simulation's cell size"),
-    "around": (0.2, "the domain's reach beyond the emitter's path at the sides"),
-    "above": (0.6, "the domain's reach above the emitter's path"),
-    "density": (20.0, "the smoke material's density"),
+SMOKE_HELP = {
+    "radius": "the clicked emitter's radius in the scene's units",
+    "voxel": "the simulation's cell size",
+    "around": "the domain's reach beyond the emitter's path at the sides",
+    "above": "the domain's reach above the emitter's path",
+    "density": "the smoke material's density",
 }
-SAND_DEFAULTS = {
-    "radius": (0.08, "the clicked pour's radius in the scene's units"),
-    "height": (0.15, "the clicked pour's height"),
-    "above": (0.3, "the clicked pour's height above the surface"),
-    "voxel": (0.02, "the simulation's cell size; each holds 27 grains"),
-    "friction": (0.68, "the grains' friction, the tangent of the pile's slope"),
+SAND_HELP = {
+    "radius": "the clicked pour's nozzle radius in the scene's units",
+    "above": "the nozzle's height above the clicked point",
+    "speed": "the pour's downward speed as it leaves the nozzle, per second",
+    "seconds": "how long the clicked pour runs",
+    "voxel": "the simulation's cell size; each holds 27 particles",
+    "friction": "the grains' friction, the tangent of the pile's slope",
 }
-LIQUID_DEFAULTS = {
-    "radius": (0.03, "the clicked pour's radius in the scene's units"),
-    "above": (0.3, "the clicked pour's height above the surface"),
-    "speed": (1.0, "the clicked pour's downward speed per second"),
-    "seconds": (1.0, "how long the clicked pour runs"),
-    "voxel": (0.01, "the simulation's cell size"),
-    "around": (0.4, "the domain's reach beyond the source's path at the sides"),
+LIQUID_HELP = {
+    "radius": "the clicked pour's radius in the scene's units",
+    "above": "the pour's height above the clicked point",
+    "speed": "the clicked pour's downward speed per second",
+    "seconds": "how long the clicked pour runs",
+    "voxel": "the simulation's cell size",
+    "around": "the domain's reach beyond the source's path at the sides",
 }
-DRAPE_DEFAULTS = {
-    "size": (0.6, "the square sheet's side in the scene's units"),
-    "above": (0.3, "the sheet's starting height above the point or the object's top"),
-    "cell": (0.01, "the sheet's cell size"),
-    "bend": (0.0, "how easily the sheet folds, from 0 to 1"),
-    "friction": (0.5, "how much the sheet holds on to what it lands on"),
+DRAPE_HELP = {
+    "size": "the square sheet's side in the scene's units",
+    "above": "the sheet's starting height above the point or the object's top",
+    "cell": "the sheet's cell size",
+    "bend": "how easily the sheet folds, from 0 to 1",
+    "friction": "how much the sheet holds on to what it lands on",
 }
 STEP_PRESETS = {
     "drop": DROP,
@@ -63,6 +74,13 @@ STEP_PRESETS = {
 def _preset_flag(parser, presets, text):
     named = "; ".join(f"{key}: {about}" for key, (_, about, _) in presets.items())
     parser.add_argument("--preset", choices=list(presets), help=f"{text}. {named}")
+
+
+def _settings(parser, helps, defaults):
+    """A float flag for each setting in helps, defaulting to defaults."""
+    for key, text in helps.items():
+        value = defaults[key]
+        parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
 
 
 def _parse(parser, name, argv):
@@ -125,6 +143,41 @@ def _surface(parser):
     parser.add_argument(
         "--size", type=_point, metavar="W,H", help="with --rect, its sides in metres"
     )
+    lower = parser.add_mutually_exclusive_group()
+    lower.add_argument(
+        "--lower-depth",
+        type=float,
+        metavar="D",
+        help="then move the surface this far down, in the scene's units, onto what the "
+        "tracked surface rests on",
+    )
+    lower.add_argument(
+        "--lower",
+        nargs=3,
+        metavar=("F", "X,Y", "X,Y"),
+        help="then move the surface down by the depth a frame shows: a point on the surface's "
+        "edge and the point straight below it, in pixels from the frame's top left",
+    )
+    parser.add_argument(
+        "--outline",
+        nargs="+",
+        metavar="F X,Y",
+        help="last, bound the surface by a frame and 3 or more of its corners, in pixels from "
+        "the frame's top left: a table's edges",
+    )
+
+
+def _surface_error(args):
+    try:
+        if args["lower"] is not None:
+            args["lower"] = _frame_points(args["lower"])
+        if args["outline"] is not None:
+            args["outline"] = _frame_points(args["outline"])
+    except argparse.ArgumentTypeError as e:
+        return str(e)
+    if args["outline"] is not None and len(args["outline"]) < 4:
+        return "--outline takes a frame and 3 or more corners"
+    return _rect_error(args)
 
 
 def _rect_error(args):
@@ -276,12 +329,13 @@ def _smoke(parser):
         "--at",
         nargs=2,
         metavar=("F", "X,Y"),
-        help="a frame and a point on the surface in pixels from the frame's top left",
+        help="a frame and a point on the set, the surface or a holdout's top, in pixels "
+        "from the frame's top left",
     )
     source.add_argument("--object", metavar="NAME", help="emit from this mesh object")
-    parser.add_argument("--kind", choices=SMOKE_KINDS, default="smoke", help="default smoke")
-    for key, (value, text) in SMOKE_DEFAULTS.items():
-        parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
+    kind = SMOKE_DEFAULTS["kind"]
+    parser.add_argument("--kind", choices=SMOKE_KINDS, default=kind, help=f"default {kind}")
+    _settings(parser, SMOKE_HELP, SMOKE_DEFAULTS)
     parser.add_argument(
         "--no-noise", dest="noise", action="store_false", help="bake without the noise upres"
     )
@@ -290,7 +344,7 @@ def _smoke(parser):
 
 def _sand(parser):
     parser.description = (
-        "Pour sand from above a point clicked on the surface or fill an object with it, "
+        "Pour sand from above a point clicked on the set or fill an object with it, "
         "bake it with the surface, proxies, holdouts and dropped bodies as colliders, and "
         "set the render up to lay it over the footage."
     )
@@ -299,17 +353,17 @@ def _sand(parser):
         "--at",
         nargs=2,
         metavar=("F", "X,Y"),
-        help="a frame and a point on the surface in pixels from the frame's top left",
+        help="a frame and a point on the set, the surface or a holdout's top, in pixels "
+        "from the frame's top left",
     )
     source.add_argument("--object", metavar="NAME", help="fill this closed mesh with sand")
-    for key, (value, text) in SAND_DEFAULTS.items():
-        parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
+    _settings(parser, SAND_HELP, SAND_DEFAULTS)
     _preset_flag(parser, SAND, "set the values this preset names")
 
 
 def _liquid(parser):
     parser.description = (
-        "Pour water from above a point clicked on the surface or fill an object with it, "
+        "Pour water from above a point clicked on the set or fill an object with it, "
         "bake it in a domain around the source with the surface, proxies, holdouts and "
         "dropped bodies as colliders, and set the render up to lay it over the footage."
     )
@@ -318,17 +372,17 @@ def _liquid(parser):
         "--at",
         nargs=2,
         metavar=("F", "X,Y"),
-        help="a frame and a point on the surface in pixels from the frame's top left",
+        help="a frame and a point on the set, the surface or a holdout's top, in pixels "
+        "from the frame's top left",
     )
     source.add_argument("--object", metavar="NAME", help="fill this closed mesh with water")
-    for key, (value, text) in LIQUID_DEFAULTS.items():
-        parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
+    _settings(parser, LIQUID_HELP, LIQUID_DEFAULTS)
     _preset_flag(parser, LIQUID, "set the values this preset names")
 
 
 def _drape(parser):
     parser.description = (
-        "Drop a square sheet of cloth from above a point clicked on the surface or over "
+        "Drop a square sheet of cloth from above a point clicked on the set or over "
         "an object, bake it with the surface, proxies, holdouts and dropped bodies as "
         "colliders, and set the render up to lay it over the footage."
     )
@@ -337,11 +391,11 @@ def _drape(parser):
         "--at",
         nargs=2,
         metavar=("F", "X,Y"),
-        help="a frame and a point on the surface in pixels from the frame's top left",
+        help="a frame and a point on the set, the surface or a holdout's top, in pixels "
+        "from the frame's top left",
     )
     source.add_argument("--object", metavar="NAME", help="drape the cloth over this mesh")
-    for key, (value, text) in DRAPE_DEFAULTS.items():
-        parser.add_argument(f"--{key}", type=float, default=value, help=f"{text} (default {value})")
+    _settings(parser, DRAPE_HELP, DRAPE_DEFAULTS)
     _preset_flag(parser, DRAPE, "set the values this preset names")
 
 
@@ -451,6 +505,11 @@ def _holdout(parser):
     )
     parser.add_argument("--shape", choices=HOLDOUT_SHAPES, default="box", help="default box")
     parser.add_argument("--name", help="replace the holdout of this name (default Holdout N)")
+    parser.add_argument(
+        "--on",
+        metavar="NAME",
+        help="the holdout it stands on: the footprint is clicked on that holdout's top",
+    )
 
 
 def _matte(parser):
@@ -696,11 +755,14 @@ def arguments(name, argv):
     if name == "surface":
         if args["tracks"] and args["find"]:
             parser.error("name 3 or more tracks, or pass --find")
-        if not (args["tracks"] or args["find"] or args["densify"] or args["rect"]):
-            parser.error("name 3 or more tracks, or pass --find, --densify or --rect")
+        steps = ("tracks", "find", "densify", "rect", "lower_depth", "lower", "outline")
+        if not any(args[s] for s in steps):
+            parser.error(
+                "name 3 or more tracks, or pass --find, --densify, --rect, --lower or --outline"
+            )
         if args["pick"] is not None and not args["find"]:
             parser.error("--pick picks from the planes --find ranks")
-        error = _rect_error(args)
+        error = _surface_error(args)
         if error:
             parser.error(error)
     if name == "scale":

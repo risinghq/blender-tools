@@ -69,8 +69,11 @@ def _ring(points_xy):
 def _floor_ring(scene, measured):
     """The surface plane's outline on Z = 0 in the scene: the surface's
     outline grown by the proxy set's margin, or without a proxy set the
-    rectangle around it."""
+    rectangle around it. A clicked outline is the surface's own edge, so
+    it stays as clicked."""
     factor = scale_factor(scene)
+    if measured.get("outlined"):
+        return (np.asarray(measured["outline"], float) * factor).tolist()
     proxies = stored(scene, PROXY_KEY)
     if not proxies:
         x0, x1, y0, y1 = (v * factor for v in measured["rectangle"])
@@ -227,6 +230,7 @@ def _holdout_object(scene, record, matrix, factor):
     """The holdout's mesh object, with its origin at the middle of its
     shape, as Bullet's primitive shapes take it."""
     height = record["height_solve"] * factor
+    base = record.get("base_solve", 0.0) * factor
     if record["kind"] == "cylinder":
         centre = plane.transform(matrix, [record["centre"]])[0]
         radius = record["radius_solve"] * factor
@@ -260,7 +264,8 @@ def _holdout_object(scene, record, matrix, factor):
     bm.to_mesh(mesh)
     bm.free()
     obj = _stand_in(scene, HOLDOUT, record["name"], mesh, HOLDOUT_COLOUR, collision)
-    place = Matrix.Translation((middle[0], middle[1], height / 2)) @ Matrix.Rotation(turn, 4, "Z")
+    place = Matrix.Translation((middle[0], middle[1], base + height / 2))
+    place = place @ Matrix.Rotation(turn, 4, "Z")
     obj.matrix_world = place
     obj.display_type = "WIRE"
     if "matte" in record:
@@ -341,16 +346,16 @@ def _tracks_refusal(scene, clip, tracks):
     return None
 
 
-def _room_record(scene, clip, depth, clicks):
-    """The room floor's record from a depth in the scene's units, or from
-    clicks (frame, edge, below): a pixel on the surface's edge and one on
-    the room's floor straight below it, origin bottom left. None for
+def depth_record(scene, clip, depth, clicks, what="the room floor"):
+    """The record of what lies a depth below the surface, from a depth in
+    the scene's units, or from clicks (frame, edge, below): a pixel on the
+    surface's edge and one straight below it, origin bottom left. None for
     neither. Refuses with ValueError."""
     if depth is not None and clicks is not None:
-        raise ValueError("give the room floor a depth or clicks, not both")
+        raise ValueError(f"give {what} a depth or clicks, not both")
     if depth is not None:
         if depth <= 0:
-            raise ValueError("the room floor's depth must be above 0")
+            raise ValueError(f"{what}'s depth must be above 0")
         return {"from": "typed", "depth_solve": depth / scale_factor(scene)}
     if clicks is None:
         return None
@@ -376,7 +381,7 @@ def proxy_refusal(scene, clip, planes, margin, tracks=(), floor_depth=None, floo
     if margin < 0:
         return "the margin cannot be below 0"
     try:
-        _room_record(scene, clip, floor_depth, floor_clicks)
+        depth_record(scene, clip, floor_depth, floor_clicks)
     except ValueError as e:
         return str(e)
     reason = _tracks_refusal(scene, clip, tracks)
@@ -420,7 +425,7 @@ def set_proxies(
     reason = proxy_refusal(scene, clip, planes, margin, tracks, floor_depth, floor_clicks)
     if reason:
         raise ValueError(reason)
-    room = _room_record(scene, clip, floor_depth, floor_clicks)
+    room = depth_record(scene, clip, floor_depth, floor_clicks)
     found = stored(scene, FOUND_KEY) or {"planes": []}
     records = []
     for number in planes:
@@ -491,12 +496,17 @@ def _units(scene):
     return "metres" if stored(scene, SCALE_KEY) else "solve units"
 
 
-def holdout_refusal(scene, clip, frame, pixels, shape, height=None, top=None):
+def holdout_refusal(scene, clip, frame, pixels, shape, height=None, top=None, on=None, name=None):
     """Why the holdout cannot be added, or None. pixels None checks all but
     the clicks, before they are made."""
     reason = layout_refusal(scene, clip)
     if reason:
         return reason
+    if on is not None:
+        if on not in holdout_names(scene):
+            return f"no holdout named {on} to stand on"
+        if on == name or name in _below(scene, on):
+            return f"{name} cannot stand on {on}, which stands on it"
     if shape not in SHAPES:
         return f"the shape is box or cylinder, not {shape}"
     cameras = reconstructed_cameras(clip)
@@ -529,12 +539,32 @@ def _top_ray(clip, measured, top):
     return plane.transform(surface, [matrix[:3, 3]])[0], surface[:3, :3] @ ray
 
 
-def _holdout_record(scene, clip, frame, pixels, shape, height, top, name):
+def _below(scene, name):
+    """The names of the holdouts under the one named name, nearest first."""
+    records = {r["name"]: r for r in stored(scene, HOLDOUT_KEY) or []}
+    chain = []
+    while records.get(name, {}).get("on") in records and name not in chain:
+        name = records[name]["on"]
+        chain.append(name)
+    return chain
+
+
+def _top_of(scene, name):
+    """The height of the top of the holdout named name over the surface, in
+    solve units."""
+    record = next(r for r in stored(scene, HOLDOUT_KEY) if r["name"] == name)
+    return record.get("base_solve", 0.0) + record["height_solve"]
+
+
+def _holdout_record(scene, clip, frame, pixels, shape, height, top, name, on):
     measured = stored(scene, SURFACE_KEY)["measured"]
-    hits = cast_on_surface(scene, clip, frame, pixels)
+    base = _top_of(scene, on) if on else 0.0
+    hits = cast_on_surface(scene, clip, frame, pixels, base)
     flat = _to_surface(measured, hits)[:, :2]
     factor = scale_factor(scene)
     record = {"name": name, "frame": frame, "pixels": [list(map(float, p)) for p in pixels]}
+    if on:
+        record.update({"on": on, "base_solve": base})
     if shape == "box":
         corners = footprint.box_footprint(flat)
         record.update(
@@ -556,27 +586,29 @@ def _holdout_record(scene, clip, frame, pixels, shape, height, top, name):
         outline = ("cylinder", (centre, radius))
     if top is not None:
         origin, ray = _top_ray(clip, measured, top)
-        record["height_solve"] = footprint.top_height(origin, ray, outline)
+        record["height_solve"] = footprint.top_height(origin, ray, outline, base)
         record["top"] = {"frame": top[0], "pixel": list(map(float, top[1]))}
     else:
         record["height_solve"] = height / factor
     return record
 
 
-def add_holdout(scene, clip, frame, pixels, shape="box", height=None, top=None, name=None):
+def add_holdout(scene, clip, frame, pixels, shape="box", height=None, top=None, name=None, on=None):
     """Mark a real object as a holdout: a box over the footprint whose
     corners are pixels on frame, origin bottom left, or a cylinder over the
     round one, as tall as height in the scene's units or as the top edge
-    clicked at top, (frame, pixel), says.
+    clicked at top, (frame, pixel), says. It stands on the surface, or on
+    the top of the holdout named on, where its footprint is clicked: a
+    stack of real objects is a stack of holdouts.
 
     A holdout of the same name is replaced. Refuses with ValueError and
     changes nothing when a step cannot run."""
-    reason = holdout_refusal(scene, clip, frame, pixels, shape, height, top)
-    if reason:
-        raise ValueError(reason)
     records = stored(scene, HOLDOUT_KEY) or []
     name = name or _next_name(records)
-    record = _holdout_record(scene, clip, frame, pixels, shape, height, top, name)
+    reason = holdout_refusal(scene, clip, frame, pixels, shape, height, top, on, name)
+    if reason:
+        raise ValueError(reason)
+    record = _holdout_record(scene, clip, frame, pixels, shape, height, top, name, on)
     records = [r for r in records if r["name"] != name] + [record]
     contract.clear(scene, contract.DROP)
     store(scene, HOLDOUT_KEY, records)
@@ -618,6 +650,8 @@ def holdout_report(scene, name):
         "centre": [round(float(v), 6) for v in m[:3, 3]],
         "dimensions": [round(float(v), 6) for v in obj.dimensions],
         "height": round(record["height_solve"] * factor, 6),
+        "on": record.get("on"),
+        "base": round(record.get("base_solve", 0.0) * factor, 6),
         "height_from": "top click" if "top" in record else "typed",
         "top": record.get("top"),
         "collision_shape": obj[COLLISION_KEY],

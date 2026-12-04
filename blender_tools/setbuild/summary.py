@@ -35,7 +35,7 @@ def surface_lines(surface):
     u = unit(surface)
     h = surface["camera_height"]
     r = surface["residual"]
-    return [
+    lines = [
         f"Points: {surface['points']['used']} used, {surface['points']['rejected']} rejected",
         f"Residual: RMS {number(r['rms'])}, worst {number(r['worst'])} {u}",
         f"Camera height: first {number(h['first'])}, last {number(h['last'])} {u}",
@@ -43,6 +43,14 @@ def surface_lines(surface):
         f"highest {number(h['max'])} (frame {h['max_frame']}) {u}",
         *(f"Warning: {w}" for w in surface["floor_check"]["warnings"]),
     ]
+    if surface.get("lowered"):
+        lines.append(f"Lowered {number(surface['lowered'])} {u} below the tracks")
+    if surface.get("outlined"):
+        lines.append(
+            f"Outline: {len(surface['outlined']['pixels'])} corners clicked on frame "
+            f"{surface['outlined']['frame']}"
+        )
+    return lines
 
 
 def scale_lines(scale):
@@ -115,9 +123,10 @@ def holdout_lines(holdout):
         width, depth, _ = holdout["dimensions"]
         size = f"{number(width)} x {number(depth)}"
     matted = ", matted" if holdout["matted"] else ""
+    on = f" on {holdout['on']}" if holdout.get("on") else ""
     return [
         f"{holdout['name']}: {holdout['kind']} {size}, {number(holdout['height'])} {u} tall "
-        f"({holdout['height_from']}), at {number(x)}, {number(y)}{matted}"
+        f"({holdout['height_from']}), at {number(x)}, {number(y)}{on}{matted}"
     ]
 
 

@@ -48,6 +48,8 @@ from ..setbuild.summary import (
 from ..setbuild.surface import (
     clicked_scale,
     find_surface,
+    lower_surface,
+    outline_surface,
     rectangle_surface,
     set_scale,
     set_surface,
@@ -111,6 +113,15 @@ def surface(job):
         report, scale_report = done["surface"], done["scale"]
         for line in scale_lines(scale_report):
             say(line)
+    if job.get("lower_depth") is not None or job.get("lower"):
+        clicks = None
+        if job.get("lower"):
+            frame, edge, below = job["lower"]
+            clicks = (frame, *_bottom_left(clip, [edge, below]))
+        report = lower_surface(scene, clip, job.get("lower_depth"), clicks)
+    if job.get("outline"):
+        frame, *corners = job["outline"]
+        report = outline_surface(scene, clip, frame, _bottom_left(clip, corners))
     for line in surface_lines(report):
         say(line)
     save_blend(bpy.data.filepath)
@@ -188,6 +199,7 @@ def holdout(job):
         job.get("height"),
         top,
         job.get("name"),
+        job.get("on"),
     )
     for line in holdout_lines(report):
         say(line)
@@ -305,8 +317,9 @@ def sand(job):
         at,
         job.get("source"),
         job["radius"],
-        job["height"],
         job["above"],
+        job["speed"],
+        job["seconds"],
         job["voxel"],
         job["friction"],
     )
@@ -465,7 +478,13 @@ def planar(job):
     for line in planar_lines(name, planars.stored(scene)[name]):
         say(line)
     Path(job["report"]).parent.mkdir(parents=True, exist_ok=True)
-    tree = inserts.compositor(clip, planars.inserts(clip, scene))
+    planes = planars.inserts(clip, scene)
+    tree = inserts.compositor(
+        clip,
+        planes,
+        inserts.lit_levels(scene, clip, planes),
+        plate_shutter(scene, clip)["shutter"],
+    )
     frames = inserts.preview(scene, clip, tree, job["video"], job["sheet"])
     save_blend(job["blend"])
     return {

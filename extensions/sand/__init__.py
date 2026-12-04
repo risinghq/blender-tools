@@ -19,8 +19,9 @@ def _bake(context, at=None, source=None):
         at,
         source,
         s.radius,
-        s.height,
         s.above,
+        s.speed,
+        s.seconds,
         s.voxel,
         s.friction,
     )
@@ -87,21 +88,27 @@ class SAND_settings(bpy.types.PropertyGroup):
         default=DEFAULTS["radius"],
         min=0.001,
     )
-    height: bpy.props.FloatProperty(
-        name="Height",
-        description="The clicked pour's height, in the scene's units",
-        default=DEFAULTS["height"],
-        min=0.001,
-    )
     above: bpy.props.FloatProperty(
         name="Above",
-        description="How high above the surface the clicked pour starts",
+        description="How high above the surface the clicked pour leaves its nozzle",
         default=DEFAULTS["above"],
         min=0.0,
     )
+    speed: bpy.props.FloatProperty(
+        name="Speed",
+        description="The clicked pour's downward speed as it leaves the nozzle, per second",
+        default=DEFAULTS["speed"],
+        min=0.001,
+    )
+    seconds: bpy.props.FloatProperty(
+        name="Seconds",
+        description="How long the clicked pour runs",
+        default=DEFAULTS["seconds"],
+        min=0.001,
+    )
     voxel: bpy.props.FloatProperty(
         name="Voxel",
-        description="The simulation's cell size, in the scene's units; each holds 27 grains",
+        description="The simulation's cell size, in the scene's units; each holds 27 particles",
         default=DEFAULTS["voxel"],
         min=0.001,
     )
@@ -141,8 +148,9 @@ class SAND_PT_sand(bpy.types.Panel):
         col.prop(s, "friction")
         col = layout.column(align=True)
         col.prop(s, "radius")
-        col.prop(s, "height")
         col.prop(s, "above")
+        col.prop(s, "speed")
+        col.prop(s, "seconds")
         col.operator(SAND_OT_click_pour.bl_idname, icon="RESTRICT_SELECT_OFF")
         col = layout.column(align=True)
         col.prop_search(s, "source", bpy.data, "objects")

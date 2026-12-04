@@ -1,10 +1,11 @@
 import bpy
 
 from .core import panel
-from .planar.insert import compositor, insert_refusal, load_insert
+from .planar.insert import compositor, insert_refusal, lit_levels, load_insert
 from .planar.planar import DEFAULT_NAME, inserts, planar_refusal, planar_track
 from .planar.planar import stored as planar_stored
 from .planar.summary import planar_lines
+from .platecomp.plate_shutter import plate_shutter
 
 
 class TRACKSOLVE_OT_pick_corners(bpy.types.Operator):
@@ -99,7 +100,9 @@ class TRACKSOLVE_OT_planar_track(bpy.types.Operator):
             image = bpy.path.abspath(s.planar_image) if s.planar_image else None
             insert = load_insert(image)
             planar_track(scene, clip, s.planar_frame, _corners(s), s.planar_name, insert)
-            compositor(clip, inserts(clip, scene))
+            planes = inserts(clip, scene)
+            shutter = plate_shutter(scene, clip)["shutter"]
+            compositor(clip, planes, lit_levels(scene, clip, planes), shutter)
             return planar_lines(s.planar_name, planar_stored(scene)[s.planar_name])
 
         return panel.run(self, context, step)

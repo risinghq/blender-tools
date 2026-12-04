@@ -20,23 +20,16 @@ from ..core.scene import (
     HOLDOUT,
     METRES,
     PROXY,
-    cast_on_surface,
+    set_point,
     store,
     tag,
     tagged,
     units,
 )
 from ..platecomp.render import setup_render
-from . import fluid
 from .drop import NOT_PHYSICAL, drop_refusal
+from .presets import DRAPE_DEFAULTS as DEFAULTS
 
-DEFAULTS = {
-    "size": 0.6,
-    "above": 0.3,
-    "cell": 0.01,
-    "bend": 0.0,
-    "friction": 0.5,
-}
 ASSETS = "datafiles/assets/nodes/geometry_nodes_dynamics_assets.blend"
 CLOTH_GROUP = "Cloth Dynamics (Experimental)"
 COLLIDER_GROUP = "Collider"
@@ -92,8 +85,7 @@ def _centre(scene, clip, at, over, above):
     """Where the sheet's centre starts: above over the clicked point, or
     above over the top of the object over on the first frame."""
     if over is None:
-        x, y = fluid.surface_point(scene, clip, at[0], at[1])
-        return np.array([x, y, above])
+        return set_point(scene, clip, at[0], at[1]) + [0.0, 0.0, above]
     frame = scene.frame_current
     try:
         scene.frame_set(scene.frame_start)
@@ -276,7 +268,7 @@ def add_drape(
     render it over the footage.
 
     A square sheet of size, in cells of cell, falls from above over the
-    surface where at, (frame, pixel from the bottom left), meets it, or
+    set where at, (frame, pixel from the bottom left), meets it, or
     above over the top of the object named over. bend from 0 to 1 lets it
     fold more, and friction holds it on what it lands on.
 
@@ -291,7 +283,7 @@ def add_drape(
     _check(size, above, cell, bend, friction)
     target = _over(over) if over else None
     if at:
-        cast_on_surface(scene, clip, at[0], [at[1]])
+        set_point(scene, clip, at[0], at[1])
     clear_drape(scene)
     centre = _centre(scene, clip, at, target, above)
     cloth_group, collider_group = _groups()

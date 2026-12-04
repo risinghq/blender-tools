@@ -425,6 +425,8 @@ class TRACKSOLVE_OT_add_holdout(bpy.types.Operator):
                 _holdout_shape(s),
                 height,
                 None if height else (frame, None),
+                s.holdout_on or None,
+                s.holdout_name or None,
             )
         return panel.allowed(cls, reason)
 
@@ -516,6 +518,7 @@ class TRACKSOLVE_OT_add_holdout(bpy.types.Operator):
                     height,
                     top,
                     s.holdout_name or None,
+                    s.holdout_on or None,
                 )
             ),
         )
@@ -827,6 +830,11 @@ class TRACKSOLVE_settings(bpy.types.PropertyGroup):
         description="The holdout's name. A holdout of the same name is replaced. "
         "Empty names it Holdout N",
     )
+    holdout_on: bpy.props.StringProperty(
+        name="On",
+        description="The holdout this one stands on: its footprint is clicked on that "
+        "holdout's top. Empty stands it on the surface",
+    )
 
 
 class SETBUILD_PT_set(bpy.types.Panel):
@@ -944,6 +952,7 @@ class SETBUILD_PT_layout(_Section, bpy.types.Panel):
         col = layout.column(align=True)
         col.prop(s, "holdout_height", text=f"Height ({unit})")
         col.prop(s, "holdout_name")
+        col.prop(s, "holdout_on")
         layout.operator(TRACKSOLVE_OT_add_holdout.bl_idname, icon="MOD_MASK")
         names = holdout_names(context.scene)
         if names:

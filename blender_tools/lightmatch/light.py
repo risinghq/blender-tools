@@ -28,7 +28,6 @@ import bpy
 import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Matrix, Vector
-from mathutils.bvhtree import BVHTree
 from mathutils.geometry import convex_hull_2d
 
 from ..core import contract, lighting, panorama, plane, rays
@@ -44,6 +43,7 @@ from ..core.scene import (
     PROXY,
     SURFACE,
     SURFACE_KEY,
+    TOP_NORMAL,
     camera_matrices,
     camera_refusal,
     scale_factor,
@@ -55,6 +55,7 @@ from ..core.scene import (
     tag,
     tagged,
     units,
+    world_tree,
 )
 from ..core.sheet import changed, write_png
 from . import shadows
@@ -105,20 +106,6 @@ def _turn(scene):
 
 def _cameras(scene, clip):
     return camera_matrices(solver_camera(scene, clip), clip)
-
-
-def _tree(objects):
-    """A BVH tree of objects' faces in the world, and the object of each
-    face."""
-    verts, faces, owners = [], [], []
-    for obj in objects:
-        m = obj.matrix_world
-        base = len(verts)
-        verts += [tuple(m @ v.co) for v in obj.data.vertices]
-        for face in obj.data.polygons:
-            faces.append(tuple(base + i for i in face.vertices))
-            owners.append(obj.name)
-    return (BVHTree.FromPolygons(verts, faces) if faces else None), owners
 
 
 def _hidden(tree, eye, points):
@@ -537,9 +524,9 @@ def _ring(points_xy):
     return points_xy[convex_hull_2d(points_xy.tolist())]
 
 
-def _card_points(ring):
-    """Points on a grid inside the convex ring, drawn CARD_INSET in toward
-    its middle so none sits on its edge."""
+def _card_points(ring, height=0.0):
+    """Points at height on a grid inside the convex ring, drawn CARD_INSET
+    in toward its middle so none sits on its edge."""
     middle = ring.mean(axis=0)
     inner = middle + (ring - middle) * (1 - CARD_INSET)
     low, high = inner.min(axis=0), inner.max(axis=0)
@@ -549,23 +536,47 @@ def _card_points(ring):
     to_point = grid[:, None] - inner[None]
     cross = edges[None, :, 0] * to_point[..., 1] - edges[None, :, 1] * to_point[..., 0]
     keep = (cross >= 0).all(axis=1) | (cross <= 0).all(axis=1)
-    return np.c_[grid[keep], np.zeros(keep.sum())]
+    return np.c_[grid[keep], np.full(keep.sum(), height)]
+
+
+def _on_top(scene, clip, frame, pixels):
+    """Where pixels on frame, origin bottom left, meet the top of the
+    holdout they all land on, or else the surface, and that height."""
+    matrix = _cameras(scene, clip)[frame]
+    pixels = np.asarray(pixels, float)
+    tree, owners = world_tree(tagged(HOLDOUT))
+    if tree is not None:
+        eye = Vector(matrix[:3, 3])
+        hits = [
+            tree.ray_cast(eye, Vector(r)) for r in rays.directions(matrix, clip_lens(clip), pixels)
+        ]
+        on_top = [h[0] is not None and h[1].z > TOP_NORMAL for h in hits]
+        tops = {owners[h[2]] for h, top in zip(hits, on_top, strict=True) if top}
+        if any(h[0] is not None for h in hits) and (len(tops) != 1 or not all(on_top)):
+            raise ValueError(
+                "the reference clicks are not all on one holdout's top or all on the "
+                "surface: click inside one flat region"
+            )
+        if tops:
+            points = np.array([tuple(h[0]) for h in hits])
+            return points, float(points[:, 2].mean())
+    return _on_surface(scene, clip, frame, pixels), 0.0
 
 
 def _reference_region(scene, clip, frame, pixels):
-    """The reference region's outline on the surface and the points it is
-    sampled at, in the scene."""
+    """The reference region's outline on the surface or on the holdout top
+    it lies on, the points it is sampled at, in the scene, and its height."""
     if len(pixels) < 3:
         raise ValueError(f"a reference region takes 3 or more clicks ({len(pixels)} given)")
-    hits = _on_surface(scene, clip, frame, pixels)
+    hits, height = _on_top(scene, clip, frame, pixels)
     ring = _ring(hits[:, :2])
     x, y = ring.T
     if len(ring) < 3 or abs(x @ np.roll(y, -1) - y @ np.roll(x, -1)) / 2 <= 1e-12:
         raise ValueError("the reference clicks lie on a line: click around a region")
-    points = _card_points(ring)
+    points = _card_points(ring, height)
     if len(points) < 3:
         raise ValueError("the reference region is too small to sample")
-    return ring, points
+    return ring, points, height
 
 
 def _plate_colour(scene, clip, frame, points):
@@ -575,7 +586,7 @@ def _plate_colour(scene, clip, frame, points):
     files, reader, source = plate_frames(clip)
     lens = clip_lens(clip)
     cameras = _cameras(scene, clip)
-    tree, _ = _tree(tagged(HOLDOUT))
+    tree, _ = world_tree(tagged(HOLDOUT))
     seen = {}
     for f, matrix in cameras.items():
         pixels, shown = lens.shown(matrix, points)
@@ -603,8 +614,8 @@ def _plate_colour(scene, clip, frame, points):
     }
 
 
-def _card(scene, ring, albedo):
-    lift = CARD_LIFT * _reach(scene)
+def _card(scene, ring, height, albedo):
+    lift = height + CARD_LIFT * _reach(scene)
     mesh = bpy.data.meshes.new("Reference Card")
     mesh.from_pydata([(x, y, lift) for x, y in ring], [], [tuple(range(len(ring)))])
     mesh.update()
@@ -697,7 +708,7 @@ def _calibrate(scene, clip, record):
     colour, and what it sampled and rendered."""
     reference = record["reference"]
     frame = reference["frame"]
-    ring, points = _reference_region(scene, clip, frame, reference["pixels"])
+    ring, points, height = _reference_region(scene, clip, frame, reference["pixels"])
     plate = _plate_colour(scene, clip, frame, points)
     target = plate["colour"]
     if (target <= 0).any():
@@ -706,7 +717,7 @@ def _calibrate(scene, clip, record):
     light = _scene_light(scene, record)
     unit = {**light, "colour": [1.0, 1.0, 1.0]}
     dropped = [o for o in tagged(DROPPED) if not o.hide_render]
-    card = _card(scene, ring, reference["albedo"])
+    card = _card(scene, ring, height, reference["albedo"])
     image = _environment_image(scene, record)
     turn = _world_turn(scene, record) if image is not None else None
     path = _render_folder() / f".tracksolve-card-{abs(hash(bpy.data.filepath))}.exr"
@@ -766,6 +777,7 @@ def _calibrate(scene, clip, record):
         "colour_space": plate["colour_space"],
         "colour_space_from": plate["colour_space_from"],
         "points": len(points),
+        "height": height,
         "sampled": target.tolist(),
         "frame_spread": plate["frame_spread"].tolist(),
         "other": other.tolist(),
@@ -800,14 +812,14 @@ def _calibrate_soft(scene, clip, record, soft):
     at least as bright as the fill; else both scale alike."""
     reference = record["reference"]
     frame = reference["frame"]
-    ring, points = _reference_region(scene, clip, frame, reference["pixels"])
+    ring, points, height = _reference_region(scene, clip, frame, reference["pixels"])
     plate = _plate_colour(scene, clip, frame, points)
     target = plate["colour"]
     if (target <= 0).any():
         raise ValueError("the reference region is black in the plate: click a lit white or grey")
     share = soft["key"]
     dropped = [o for o in tagged(DROPPED) if not o.hide_render]
-    card = _card(scene, ring, reference["albedo"])
+    card = _card(scene, ring, height, reference["albedo"])
     image = _environment_image(scene, record)
     turn = _world_turn(scene, record)
     path = _render_folder() / f".tracksolve-card-{abs(hash(bpy.data.filepath))}.exr"
@@ -862,6 +874,7 @@ def _calibrate_soft(scene, clip, record, soft):
         "colour_space": plate["colour_space"],
         "colour_space_from": plate["colour_space_from"],
         "points": len(points),
+        "height": height,
         "sampled": target.tolist(),
         "frame_spread": plate["frame_spread"].tolist(),
         "other": other.tolist(),
@@ -932,7 +945,7 @@ def set_pairs(scene, clip, pairs, kind=None):
         raise ValueError(f"the light is sun, point or area, not {kind}")
     if not pairs:
         raise ValueError("click at least 1 shadow pair")
-    holdouts = _tree(tagged(HOLDOUT))
+    holdouts = world_tree(tagged(HOLDOUT))
     rows = []
     for frame, object_pixel, shadow_pixel in pairs:
         _check(scene, clip, frame)
@@ -1080,7 +1093,7 @@ def _bake(scene, clip):
     frames used."""
     width, height = PANORAMA
     centre = _environment_centre(scene)
-    tree, _ = _tree(tagged(SURFACE) + tagged(PROXY) + tagged(HOLDOUT))
+    tree, _ = world_tree(tagged(SURFACE) + tagged(PROXY) + tagged(HOLDOUT))
     directions = panorama.directions(width, height).reshape(-1, 3)
     cameras = _cameras(scene, clip)
     eyes = np.array([m[:3, 3] for m in cameras.values()])
@@ -1369,6 +1382,7 @@ def light_report(scene, clip):
             "frames": result["frames"],
             "render_frame": result["render_frame"],
             "points": result["points"],
+            "height": round(result.get("height", 0.0), 4),
             "sampled": _rounded(sampled),
             "frame_spread": _rounded(result["frame_spread"]),
             "other": _rounded(result.get("other", [0.0, 0.0, 0.0])),

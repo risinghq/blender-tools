@@ -21,6 +21,8 @@ TOP_FRAME = 60
 CUBE = 0.3
 CHANGED = 0.02
 ROOM_DEPTH = 0.5
+# Cells of 0.02 keep a liquid bake to seconds; the pour must be wider than one.
+COARSE_POUR = ("--voxel", 0.02, "--radius", 0.03, "--seconds", 0.5)
 
 
 def in_camera(matrix, point):
@@ -81,6 +83,29 @@ def test_a_holdout_clicked_on_a_box_matches_it_and_hides_a_cube_behind_it(ground
     hidden = cube_shows & ~still_shows
     assert hidden.sum() >= 0.4 * cube_shows.sum(), (hidden.sum(), cube_shows.sum())
     assert (still_shows & ~cube_shows).sum() <= 0.01 * cube_shows.sum()
+
+    lid_height = size / 4
+    lid = steps(
+        blend.with_name("holdout-dropped.blend"),
+        [
+            "holdout",
+            HOLDOUT_FRAME,
+            true_pixels(truth, HOLDOUT_FRAME, corners[4:7]),
+            "box",
+            lid_height / scale,
+            None,
+            "Lid",
+            "Box",
+        ],
+    )[0]["result"]
+    assert lid["on"] == "Box", lid
+    assert lid["base"] * scale == pytest.approx(size, rel=0.02)
+    np.testing.assert_allclose(np.multiply(lid["dimensions"][:2], scale), [size] * 2, rtol=0.03)
+    seen = in_camera(camera, lid["centre"]) * scale
+    true = in_camera(
+        truth["frames"][str(HOLDOUT_FRAME)], centre + [0, 0, size / 2 + lid_height / 2]
+    )
+    assert np.linalg.norm(seen - true) <= 0.02 * np.linalg.norm(true), (seen, true)
 
 
 def wall_plane(found):
@@ -264,6 +289,48 @@ def test_smoke_from_a_clicked_point_on_the_floor_rises(ground):
     assert blend.with_name("smoke-smoke").is_dir()
 
 
+def test_smoke_clicked_on_a_holdout_rests_on_its_top_and_refuses_its_side(ground):
+    _, truth_path, _ = ground
+    blend, _ = oriented(ground, "smoke-top")
+    truth = json.loads(truth_path.read_text())
+    centre, size, corners = true_box(truth, BOX)
+    footprint = true_pixels(truth, HOLDOUT_FRAME, corners[:3])
+    top = true_pixels(truth, TOP_FRAME, [(corners[4] + corners[5]) / 2])[0]
+    out = steps(
+        blend,
+        ["holdout", HOLDOUT_FRAME, footprint, "box", None, [TOP_FRAME, top], "Box"],
+        ["save", "smoke-top-box.blend"],
+    )
+    holdout = out[0]["result"]
+    boxed = blend.with_name("smoke-top-box.blend")
+    lid = holdout["centre"][2] + holdout["dimensions"][2] / 2
+
+    eye = np.asarray(truth["frames"][str(TOP_FRAME)], float)[:3, 3]
+    sides = [(corners[i] + corners[(i + 1) % 4]) / 2 + [0, 0, size / 2] for i in range(4)]
+    near = min(sides, key=lambda p: np.linalg.norm(p - eye))
+    side = ",".join(f"{v:.3f}" for v in true_pixels(truth, TOP_FRAME, [near])[0])
+    refused = shell("smoke", boxed, "--at", TOP_FRAME, side, "--preset", "draft")
+    assert refused.returncode == REFUSED and "side of Box" in refused.stdout, refused.stdout
+
+    middle = ",".join(
+        f"{v:.3f}" for v in true_pixels(truth, TOP_FRAME, [centre + [0, 0, size / 2]])[0]
+    )
+    report = done(
+        "smoke",
+        boxed,
+        "--at",
+        TOP_FRAME,
+        middle,
+        "--radius",
+        0.05,
+        "--preset",
+        "draft",
+        "--voxel",
+        0.04,
+    )
+    assert report["emitter"]["low"][2] == pytest.approx(lid, abs=0.02), (report["emitter"], lid)
+
+
 def test_fire_from_a_clicked_point_glows_orange_in_the_render(ground):
     blend, _ = oriented(ground, "fire")
     truth = json.loads(ground[1].read_text())
@@ -281,45 +348,105 @@ def test_fire_from_a_clicked_point_glows_orange_in_the_render(ground):
     assert flame.sum() > 200, flame.sum()
 
 
-def test_sand_poured_over_a_clicked_point_lands_on_the_floor_and_rests(ground):
+def test_glass_that_bends_no_ray_shows_the_footage_behind_it(ground):
+    blend, _ = oriented(ground, "glass")
+    side = 0.3
+    out = steps(
+        blend,
+        ["matte", "Glass", [-0.6, -0.5], side, 0.0, 0.5],
+        ["grainless"],
+        ["render", [1], "opaque"],
+        ["glass", "Glass"],
+        ["render", [1], "glass"],
+        ["render", [1], "plate", ["Glass"]],
+    )
+    assert all("result" in o for o in out), out
+    opaque, seen, plate = (np.load(out[i]["result"][0])[..., :3] for i in (2, 4, 5))
+    hides = np.abs(opaque - plate).max(axis=2)
+    cube = hides > CHANGED
+    error = np.abs(seen - plate).max(axis=2)[cube].mean()
+
+    # A refracted ray that lands on the surface sees the plate there, so
+    # glass of IOR 1 shows the footage as if it were not there. The render's
+    # pixel filter softens the plate's edges by about a pixel.
+    assert cube.sum() > 100, cube.sum()
+    assert error < 0.1 * hides[cube].mean(), (error, hides[cube].mean())
+
+
+def _ply_points(path):
+    data = path.read_bytes()
+    return np.frombuffer(data[data.index(b"end_header\n") + 11 :], "<f4").reshape(-1, 3)
+
+
+def test_sand_poured_over_a_clicked_point_streams_into_a_cone_that_rests(ground):
     blend, _ = oriented(ground, "sand")
     truth = json.loads(ground[1].read_text())
     click = true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0]
 
     at = ",".join(f"{v:.3f}" for v in click)
-    report = done("sand", blend, "--at", 1, at, "--preset", "draft")
+    report = done("sand", blend, "--at", 1, at, "--preset", "draft", "--seconds", 0.5)
 
     assert report["source"]["clicked"] is True, report["source"]
-    assert report["voxel"] == 0.04
-    # The pour starts 0.3 above the floor and ends as a pile on it.
+    assert report["voxel"] == 0.01
     assert report["below_surface"] == 0, report
-    assert report["top"] < 0.3, report
-    assert report["resting"] > 0.9 * report["grains"], report
+    assert report["poured"] == report["grains"], report
+    assert report["resting"] > 0.9 * report["poured"], report
     frames = sorted(blend.with_name("sand-sand").glob("grains_*.ply"))
     first, last = report["frames"]
     assert len(frames) == last - first + 1
+    # A stream: the nozzle lets grains out over time, not as one block.
+    assert len(_ply_points(frames[0])) < report["grains"] / 4
+    # A cone: the pile stands highest over the stream and slopes down to its
+    # rim, where a block dropped at once spreads into a flat layer.
+    pile = _ply_points(frames[-1])
+    off = np.hypot(*(pile[:, :2] - pile[:, :2].mean(axis=0)).T)
+    reach = np.percentile(off, 95)
+    top = pile[:, 2].max()
+    assert pile[off < reach / 4, 2].max() > 0.8 * top, (reach, top)
+    assert np.median(pile[off > 0.75 * reach, 2]) < 0.3 * top, (reach, top)
 
 
-def test_liquid_poured_over_a_clicked_point_stops_and_drains_away(ground):
+def test_liquid_poured_over_a_clicked_point_stops_and_holds_one_puddle(ground):
     blend, _ = oriented(ground, "liquid")
     truth = json.loads(ground[1].read_text())
     click = true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0]
 
     at = ",".join(f"{v:.3f}" for v in click)
-    report = done("liquid", blend, "--at", 1, at, "--preset", "draft", "--seconds", 0.5)
+    report = done("liquid", blend, "--at", 1, at, *COARSE_POUR, "--seconds", 0.1)
 
     assert report["source"]["clicked"] is True, report["source"]
     assert report["domain"]["voxel"] == 0.02
     liquid = report["liquid"]
-    # The pour stops after 12 of the 60 frames, and the sheet it leaves on
-    # the floor thins out of the grid before the last frame. A stream still
-    # falling from the pour 0.3 up would reach over 0.2.
-    last = report["frames"][1]
-    assert 12 < liquid["frame"] < last, liquid
+    # A third of a litre, poured over the first frames, leaves a puddle on
+    # the floor to the last frame, short of the found surface's edges, where
+    # it would drain away. A stream still falling from the pour 0.3 up would
+    # reach over 0.2.
+    assert liquid["frame"] == report["frames"][1], liquid
     assert liquid["top"] < 0.1, liquid
     assert liquid["low"] > -0.02, liquid
-    assert f"gone after frame {liquid['frame']}" in report["warning"], report["warning"]
+    assert liquid["reaches"] == [], liquid
     assert blend.with_name("liquid-liquid").is_dir()
+
+
+def test_liquid_poured_on_an_outlined_surface_runs_off_its_edges(ground):
+    blend, _ = oriented(ground, "liquid-edge")
+    truth = json.loads(ground[1].read_text())
+    x, y = -0.1, 2.0
+    corners = [
+        [x + dx, y + dy, 0.0] for dx, dy in ((-0.1, -0.1), (0.1, -0.1), (0.1, 0.1), (-0.1, 0.1))
+    ]
+    outline = [",".join(f"{v:.3f}" for v in p) for p in true_pixels(truth, 1, corners)]
+    click = ",".join(f"{v:.3f}" for v in true_pixels(truth, 1, [[x, y, 0.0]])[0])
+
+    surface = done("surface", blend, "--outline", 1, *outline)
+    report = done("liquid", blend, "--at", 1, click, *COARSE_POUR)
+
+    assert surface["outlined"]["frame"] == 1, surface
+    assert "Surface" in " ".join(report["colliders"]), report["colliders"]
+    # A 0.2 table under the pour: the water spills over its edges, and what
+    # is left on the last frame is falling below the table's top, where an
+    # endless floor would have held it at 0.
+    assert report["liquid"]["top"] < -0.02, report["liquid"]
 
 
 def test_cloth_dropped_over_a_clicked_point_and_over_an_object_comes_to_rest_on_them(ground):
@@ -355,7 +482,7 @@ def test_a_new_solve_clears_the_simulations_and_gives_back_the_filled_objects(gr
     steps(blend, ["own_cube", "Jug", [0.3, 0.0], 0.1], ["own_cube", "Box", [-0.3, 0.0], 0.1])
     done("smoke", blend, "--at", 1, click, "--preset", "draft", "--voxel", 0.04)
     done("sand", blend, "--object", "Box", "--preset", "draft")
-    done("liquid", blend, "--object", "Jug", "--preset", "draft", "--seconds", 0.5)
+    done("liquid", blend, "--object", "Jug", "--voxel", 0.02, "--seconds", 0.5)
     done("drape", blend, "--object", "Jug", "--preset", "draft")
     caches = [blend.with_name(f"resolve-{kind}") for kind in ("smoke", "liquid")]
     before = steps(blend, ["leftovers"])[0]["result"]

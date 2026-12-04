@@ -84,6 +84,13 @@ def liquid_lines(liquid):
             f"On frame {surface['frame']} it spreads {spread} {u}, "
             f"its top at {number(surface['top'])} {u}"
         )
+    puddle = liquid.get("puddle")
+    if puddle:
+        runs = ", and runs over the set's edge" if puddle["spills"] else ""
+        lines.append(
+            f"From frame {puddle['frame']} it lies in a puddle "
+            f"{number(2 * puddle['radius'])} {u} across{runs}"
+        )
     if liquid["warning"]:
         lines.append(f"Warning: {liquid['warning']}")
     return lines

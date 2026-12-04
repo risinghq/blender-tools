@@ -3,8 +3,10 @@ object of the scene filled with water, a Mantaflow liquid domain around it,
 the proxies, holdouts and dropped bodies as colliders, its bake, and the
 render that lays it over the plate."""
 
+import math
 import time
 
+import bmesh
 import bpy
 import numpy as np
 
@@ -29,6 +31,7 @@ from ..platecomp.render import setup_render
 from . import fluid
 from .drop import NOT_PHYSICAL, drop_refusal
 from .presets import LIQUID_DEFAULTS as DEFAULTS
+from .puddle import add_puddle
 
 FLOW = LIQUID_FLOW
 FLUID = "Liquid Domain"
@@ -40,7 +43,9 @@ FALL = 0.2
 # Voxels deep the surface's collider slab is: a thinner obstacle leaks.
 SLAB_VOXELS = 3
 WATER_IOR = 1.333
-WATER_ROUGHNESS = 0.02
+# Still water is a mirror, and plate_rays shows its lit ceiling only to a
+# mirror-smooth ray.
+WATER_ROUGHNESS = 0.0
 # A puddle is a sheet a voxel or two thick. Mantaflow's defaults (2 particles
 # a cell, each reaching 1 cell) leave it too sparse to mesh, and it renders as
 # a lace of holes. More particles reaching further, and a smoothed surface,
@@ -52,6 +57,7 @@ MESH_SMOOTHING = 3
 # fall off the table's edge.
 EDGE = 0.05
 EMPTY = "Liquid Empty"
+VELOCITY = "Liquid Velocity"
 
 
 def liquid_refusal(scene, clip):
@@ -127,6 +133,9 @@ def _fill(obj, moving):
 def _material():
     mat = tag(bpy.data.materials.new("Water"), LIQUID_DOMAIN)
     shader = mat.node_tree.nodes["Principled BSDF"]
+    # Cycles tints transmitted light by the base colour at every surface the
+    # ray crosses; the default 0.8 turns clear water grey.
+    shader.inputs["Base Color"].default_value = (1.0, 1.0, 1.0, 1.0)
     shader.inputs["Transmission Weight"].default_value = 1.0
     shader.inputs["IOR"].default_value = WATER_IOR
     shader.inputs["Roughness"].default_value = WATER_ROUGHNESS
@@ -138,13 +147,21 @@ def _domain(scene, low, high, count):
         scene, FLUID, LIQUID_DOMAIN, low, high, count, "LIQUID", "liquid", floor=False
     )
     obj.data.materials.append(_material())
+    # Water passes the light; a shadow under it reads as a dark film.
+    obj.visible_shadow = False
     settings = obj.modifiers[FLUID].domain_settings
     settings.use_mesh = True
     settings.particle_number = PARTICLES_PER_CELL
     settings.particle_radius = PARTICLE_REACH
     settings.mesh_smoothen_pos = MESH_SMOOTHING
     settings.mesh_smoothen_neg = MESH_SMOOTHING
+    # The mesh changes topology each frame, so Cycles blurs it only by the
+    # velocity the bake stores on it. Mantaflow writes that velocity only
+    # with a .uni data cache; with OpenVDB it writes none, and Cycles reads 0.
+    settings.use_speed_vectors = True
+    settings.cache_data_format = "UNI"
     _hide_empty(obj)
+    _true_velocity(obj, scene)
     return obj
 
 
@@ -171,6 +188,49 @@ def _hide_empty(domain):
     links.new(given.outputs[0], switch.inputs["False"])
     links.new(switch.outputs[0], out.inputs[0])
     domain.modifiers.new(EMPTY, "NODES").node_group = tree
+
+
+def velocity_scale(dimensions, fps, time_scale):
+    """Per axis, what Blender's liquid mesh velocity is short of metres a
+    second in the domain's space.
+
+    Mantaflow's velocity is in cells per unit of its time, and a frame lasts
+    frame_length = 0.1 * 25 / fps * time_scale of it. Blender's fluid.cc
+    divides by 0.1 * 25 / fps where it should multiply by frame_length * fps,
+    and skips the stretch it gives the vertices of a domain that is not a
+    cube: the largest side over the axis's side."""
+    base = 0.1 * 25 / fps
+    return [max(dimensions) / side * base * base * time_scale * fps for side in dimensions]
+
+
+def _true_velocity(domain, scene):
+    """Scale the liquid mesh's velocity to metres a second, which Cycles reads
+    to blur the mesh, as its topology changes each frame."""
+    settings = domain.modifiers[FLUID].domain_settings
+    scale = velocity_scale(
+        domain.scale, scene.render.fps / scene.render.fps_base, settings.time_scale
+    )
+    tree = tag(bpy.data.node_groups.new(VELOCITY, "GeometryNodeTree"), LIQUID_DOMAIN)
+    tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+    tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    nodes, links = tree.nodes, tree.links
+    given = nodes.new("NodeGroupInput")
+    out = nodes.new("NodeGroupOutput")
+    read = nodes.new("GeometryNodeInputNamedAttribute")
+    read.data_type = "FLOAT_VECTOR"
+    read.inputs["Name"].default_value = "velocity"
+    times = nodes.new("ShaderNodeVectorMath")
+    times.operation = "MULTIPLY"
+    times.inputs[1].default_value = scale
+    write = nodes.new("GeometryNodeStoreNamedAttribute")
+    write.data_type = "FLOAT_VECTOR"
+    write.domain = "POINT"
+    write.inputs["Name"].default_value = "velocity"
+    links.new(read.outputs["Attribute"], times.inputs[0])
+    links.new(given.outputs[0], write.inputs["Geometry"])
+    links.new(times.outputs[0], write.inputs["Value"])
+    links.new(write.outputs[0], out.inputs[0])
+    domain.modifiers.new(VELOCITY, "NODES").node_group = tree
 
 
 def _points(domain):
@@ -258,14 +318,25 @@ def _source(scene, clip, at, source, radius, above, voxel):
     return _nozzle(scene, clip, frame, pixel, radius, above, voxel)
 
 
-def _warnings(scene, liquid, cut):
+def _volume(obj):
+    """The volume obj's mesh holds in the world."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    bm.transform(obj.matrix_world)
+    volume = abs(bm.calc_volume())
+    bm.free()
+    return volume
+
+
+def _warnings(scene, liquid, cut, puddle):
     found = [] if units(scene) == METRES else [NOT_PHYSICAL]
     if liquid is None:
         found.append("the domain holds no liquid on any frame")
         return found
     # Water at a side cut past the set's edge has fallen off the set.
     sides = [s for s in liquid["reaches"] if s not in ("top", *cut)]
-    if liquid["frame"] < scene.frame_end:
+    held = puddle is not None and not puddle["spills"]
+    if liquid["frame"] < scene.frame_end and not held:
         # A sheet thinner than a voxel leaves the grid, so a puddle thins
         # out as it spreads.
         found.append(
@@ -337,8 +408,12 @@ def add_liquid(
     fluid.bake(domain)
     seconds_baked = time.monotonic() - started
     setup_render(scene, clip)
+    # The puddle clips the domain's mesh, so the liquid is read before it.
     liquid = _surface(scene, domain, low, high, voxel)
-    warnings = _warnings(scene, liquid, cut)
+    volume = _volume(emitter) if source else math.pi * radius**2 * speed * seconds
+    water = domain.data.materials[0]
+    puddle = add_puddle(scene, domain, _points, water, volume, seconds, low, high, voxel)
+    warnings = _warnings(scene, liquid, cut, puddle)
     report = {
         "units": units(scene),
         "warning": "; ".join(warnings) or None,
@@ -354,6 +429,7 @@ def add_liquid(
         "frames": [scene.frame_start, scene.frame_end],
         "bake_seconds": round(seconds_baked, 1),
         "liquid": liquid,
+        "puddle": puddle,
     }
     store(scene, LIQUID_KEY, report)
     return report

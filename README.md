@@ -78,7 +78,7 @@ bodies. <a href="docs/drop.md">Manual</a></td>
 <td><img src="docs/media/sand.webp" alt="Sand over Footage grains settling over the documents"><br>
 <b>Sand over Footage</b> (Sand tab) pours or fills granular sand on the set.
 <a href="docs/sand.md">Manual</a></td>
-<td><img src="docs/media/liquid.webp" alt="Liquid over Footage water poured onto the documents, running off the table's edge"><br>
+<td><img src="docs/media/liquid.webp" alt="Liquid over Footage water poured onto the documents, spreading into a puddle that wets the paper"><br>
 <b>Liquid over Footage</b> (Liquid tab) pours or fills water on the set.
 <a href="docs/liquid.md">Manual</a></td>
 </tr>

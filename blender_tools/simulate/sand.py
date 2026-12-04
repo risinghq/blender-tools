@@ -47,26 +47,45 @@ MAX_GRAINS = 400_000
 AT_REST = 0.05
 # The solver's grains render as one surface: a sphere of SURFACE_RADIUS
 # spacings around each, joined on a grid of SURFACE_VOXEL spacings and
-# smoothed by a mean SMOOTH_WIDTH voxels wide SMOOTH_PASSES times. Less
-# smoothing leaves the pile lumpy as beads; more rounds off its cone.
+# smoothed by a mean SMOOTH_WIDTH voxels wide SMOOTH_PASSES times. Two
+# passes keep the slump ridges, ragged toe and peak a poured pile shows; ten
+# blurred it about 5 mm and it read as paste.
 SURFACE_RADIUS = 1.5
 SURFACE_VOXEL = 0.5
 SMOOTH_WIDTH = 3
-SMOOTH_PASSES = 4
-# A builder's sand grain is about this across, in metres. The material
-# draws grains of this size on the surface with a colour and a bump each.
-GRAIN = 0.0007
-GRAIN_BUMP = 0.6
-# Quartz and feldspar tans, with a few pale and a few dark grains, as a
-# builder's sand shows close up. A grain whose random value is at or past a
-# position, and before the next, takes its colour.
+SMOOTH_PASSES = 2
+# The surface also wraps a copy of the grains this many spacings lower. A
+# surface around the grains alone curls under its bottom edge, and the pile
+# sits on a rounded lip; the copy carries its flanks into the set.
+SUNK = 2
+# A grain falling faster than this, in units per second, and more than
+# FALLING_GAP spacings from any slower grain, is in the stream. The stream
+# draws as loose grains: wrapped in the surface it is a smooth rope.
+FALLING = 0.6
+FALLING_GAP = 3
+# Each stream grain draws as STREAM_GRAINS points of radius GRAIN / 2
+# scattered up to STREAM_SPREAD spacings from it, so the nozzle's layers do
+# not show as rings.
+STREAM_GRAINS = 30
+STREAM_SPREAD = 2.5
+# A fine sand grain is about this across, in metres. The material draws
+# grains of this size on the surface with a colour and a bump each.
+GRAIN = 0.0004
+GRAIN_BUMP = 1.0
+# Quartz and feldspar tans, with a few pale and a few dark grains. A grain
+# whose random value is at or past a position, and before the next, takes its
+# colour. Darker or paler outliers read as cork, not sand.
 TINTS = (
-    (0.0, (0.62, 0.48, 0.30, 1.0)),
-    (0.35, (0.72, 0.58, 0.38, 1.0)),
-    (0.7, (0.55, 0.40, 0.24, 1.0)),
-    (0.9, (0.85, 0.78, 0.64, 1.0)),
-    (0.97, (0.18, 0.14, 0.11, 1.0)),
+    (0.0, (0.62, 0.45, 0.25, 1.0)),
+    (0.35, (0.72, 0.54, 0.31, 1.0)),
+    (0.7, (0.55, 0.37, 0.20, 1.0)),
+    (0.9, (0.80, 0.66, 0.45, 1.0)),
+    (0.97, (0.36, 0.26, 0.16, 1.0)),
 )
+# Sand's tint drifts by up to MOTTLE either way over patches about
+# 1 / MOTTLE_SCALE across: a surface of one even tint reads as a print.
+MOTTLE = 0.12
+MOTTLE_SCALE = 25.0
 FRAME_FILE = "grains_{frame:04}.ply"
 MISSING = (
     "Sand needs the warp-lang and newton wheels: install the Sand over Footage "
@@ -444,13 +463,129 @@ def _material():
     for element, (at, colour) in reversed(list(zip(elements, TINTS, strict=True))):
         element.position, element.color = at, colour
     links.new(pick.outputs["Red"], ramp.inputs["Fac"])
-    links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    patches = nodes.new("ShaderNodeTexNoise")
+    patches.inputs["Scale"].default_value = MOTTLE_SCALE
+    patches.inputs["Detail"].default_value = 4.0
+    links.new(coord.outputs["Object"], patches.inputs["Vector"])
+    # Noise's Fac spends most of its range between 0.3 and 0.7.
+    drift = nodes.new("ShaderNodeMapRange")
+    for name, value in (
+        ("From Min", 0.3),
+        ("From Max", 0.7),
+        ("To Min", 1.0 - MOTTLE),
+        ("To Max", 1.0 + MOTTLE),
+    ):
+        drift.inputs[name].default_value = value
+    links.new(patches.outputs["Fac"], drift.inputs["Value"])
+    tint = nodes.new("ShaderNodeMix")
+    tint.data_type = "RGBA"
+    tint.blend_type = "MULTIPLY"
+    tint.inputs["Factor"].default_value = 1.0
+    links.new(ramp.outputs["Color"], tint.inputs["A"])
+    links.new(drift.outputs["Result"], tint.inputs["B"])
+    links.new(tint.outputs["Result"], bsdf.inputs["Base Color"])
     return mat
 
 
+def _node(n, link, kind, inputs=(), **props):
+    """A new node of kind with props set and its inputs, by index or name, fed
+    from sockets or set to values."""
+    node = n.new(kind)
+    for name, value in props.items():
+        setattr(node, name, value)
+    for key, value in dict(inputs).items():
+        socket = node.inputs[key]
+        if isinstance(value, bpy.types.NodeSocket):
+            link(value, socket)
+        else:
+            socket.default_value = value
+    return node
+
+
+def _math(n, link, operation, a, b=None):
+    inputs = {0: a} if b is None else {0: a, 1: b}
+    return _node(n, link, "ShaderNodeMath", inputs, operation=operation).outputs[0]
+
+
+def _read(n, link, cache, frame):
+    """The vertices of cache's PLY for frame, a socket."""
+    path = _node(n, link, "FunctionNodeFormatString")
+    path.format_items.new("INT", "frame")
+    path.inputs["Format"].default_value = cache + FRAME_FILE
+    link(frame, path.inputs["frame"])
+    return _node(n, link, "GeometryNodeImportPLY", {"Path": path.outputs[0]}).outputs[0]
+
+
+def _falling(n, link, now, before, fps):
+    """A field over the grains of now: whether each falls faster than
+    FALLING since before, the frame earlier. A grain new in now has just left
+    the nozzle and falls."""
+    index = n.new("GeometryNodeInputIndex").outputs[0]
+    position = n.new("GeometryNodeInputPosition").outputs[0]
+    sample = _node(
+        n,
+        link,
+        "GeometryNodeSampleIndex",
+        {"Geometry": before, "Value": position, "Index": index},
+        data_type="FLOAT_VECTOR",
+        domain="POINT",
+    )
+    rise = _node(n, link, "ShaderNodeSeparateXYZ", {0: position}).outputs["Z"]
+    was = _node(n, link, "ShaderNodeSeparateXYZ", {0: sample.outputs[0]}).outputs["Z"]
+    fall = _math(n, link, "MULTIPLY", _math(n, link, "SUBTRACT", was, rise), fps)
+    count = _node(n, link, "GeometryNodeAttributeDomainSize", {0: before})
+    new = _math(n, link, "GREATER_THAN", index, _math(n, link, "SUBTRACT", count.outputs[0], 0.5))
+    return _math(n, link, "MAXIMUM", _math(n, link, "GREATER_THAN", fall, FALLING), new)
+
+
+def _split(n, link, points, selection):
+    node = _node(
+        n, link, "GeometryNodeSeparateGeometry", {"Geometry": points, "Selection": selection}
+    )
+    node.domain = "POINT"
+    return node.outputs["Selection"], node.outputs["Inverted"]
+
+
+def _join(n, link, *geometries):
+    join = n.new("GeometryNodeJoinGeometry")
+    # The join's one input takes many links, and lists the last linked first.
+    for geometry in reversed(geometries):
+        link(geometry, join.inputs[0])
+    return join.outputs[0]
+
+
+def _loose(n, link, points, spacing):
+    """points, the falling grains, each drawn as STREAM_GRAINS loose grains."""
+    copies = _node(
+        n, link, "GeometryNodeDuplicateElements", {"Amount": STREAM_GRAINS}, domain="POINT"
+    )
+    link(points, copies.inputs["Geometry"])
+    spread = STREAM_SPREAD * spacing
+    scatter = _node(n, link, "FunctionNodeRandomValue", data_type="FLOAT_VECTOR")
+    scatter.inputs["Min"].default_value = (-spread,) * 3
+    scatter.inputs["Max"].default_value = (spread,) * 3
+    moved = _node(
+        n,
+        link,
+        "GeometryNodeSetPosition",
+        {"Geometry": copies.outputs[0], "Offset": scatter.outputs["Value"]},
+    )
+    sized = _node(
+        n, link, "GeometryNodeSetPointRadius", {"Points": moved.outputs[0], "Radius": GRAIN / 2}
+    )
+    return sized.outputs[0]
+
+
 def _surface(n, link, points, spacing):
-    """One smooth mesh around points, solver grains spacing apart: the
-    pile's surface and the stream's."""
+    """One smooth mesh around points, solver grains spacing apart, and a
+    copy of them SUNK spacings lower: the pile's surface."""
+    lower = _node(
+        n,
+        link,
+        "GeometryNodeTransform",
+        {"Geometry": points, "Translation": (0.0, 0.0, -SUNK * spacing)},
+    )
+    points = _join(n, link, points, lower.outputs[0])
     field = n.new("GeometryNodePointsToSDFGrid")
     field.inputs["Radius"].default_value = SURFACE_RADIUS * spacing
     field.inputs["Voxel Size"].default_value = SURFACE_VOXEL * spacing
@@ -466,28 +601,31 @@ def _surface(n, link, points, spacing):
     return smooth.outputs["Geometry"]
 
 
-def _points_tree(cache, spacing, material):
-    """Geometry nodes that read the frame's PLY from cache and wrap its
-    vertices, grains of the solver spacing apart, in one surface of
-    material."""
+def _points_tree(scene, cache, spacing, material):
+    """Geometry nodes that read the frame's PLY from cache, grains of the
+    solver spacing apart, and draw them in material: the stream as loose
+    grains, the rest wrapped in one surface."""
     tree = tag(bpy.data.node_groups.new("Sand", "GeometryNodeTree"), SAND)
     tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
     n, link = tree.nodes, tree.links.new
     n.new("NodeGroupInput")
     out = n.new("NodeGroupOutput")
-    clock = n.new("GeometryNodeInputSceneTime")
-    path = n.new("FunctionNodeFormatString")
-    path.format_items.new("INT", "frame")
-    path.inputs["Format"].default_value = cache + FRAME_FILE
-    read = n.new("GeometryNodeImportPLY")
-    points = n.new("GeometryNodeMeshToPoints")
-    shade = n.new("GeometryNodeSetMaterial")
-    shade.inputs["Material"].default_value = material
-    link(clock.outputs["Frame"], path.inputs["frame"])
-    link(path.outputs[0], read.inputs["Path"])
-    link(read.outputs[0], points.inputs["Mesh"])
-    link(_surface(n, link, points.outputs["Points"], spacing), shade.inputs["Geometry"])
+    frame = n.new("GeometryNodeInputSceneTime").outputs["Frame"]
+    earlier = _math(n, link, "MAXIMUM", _math(n, link, "SUBTRACT", frame, 1.0), scene.frame_start)
+    now = _read(n, link, cache, frame)
+    points = _node(n, link, "GeometryNodeMeshToPoints", {"Mesh": now}).outputs["Points"]
+    fps = scene.render.fps / scene.render.fps_base
+    falling = _falling(n, link, now, _read(n, link, cache, earlier), fps)
+    fast, slow = _split(n, link, points, falling)
+    # A falling grain beside a slower one has landed on the pile: the
+    # surface wraps it, or the stream digs a pit where it lands.
+    near = _node(n, link, "GeometryNodeProximity", {0: slow}, target_element="POINTS")
+    landed = _math(n, link, "LESS_THAN", near.outputs["Distance"], FALLING_GAP * spacing)
+    landing, stream = _split(n, link, fast, landed)
+    pile = _surface(n, link, _join(n, link, slow, landing), spacing)
+    geometry = _join(n, link, pile, _loose(n, link, stream, spacing))
+    shade = _node(n, link, "GeometryNodeSetMaterial", {"Geometry": geometry, "Material": material})
     link(shade.outputs["Geometry"], out.inputs[0])
     return tree
 
@@ -497,7 +635,7 @@ def _sand_object(scene, cache, spacing):
     obj = tag(bpy.data.objects.new("Sand", mesh), SAND)
     scene.collection.objects.link(obj)
     modifier = obj.modifiers.new("Sand", "NODES")
-    modifier.node_group = _points_tree(cache, spacing, _material())
+    modifier.node_group = _points_tree(scene, cache, spacing, _material())
     return obj
 
 

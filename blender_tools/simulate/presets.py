@@ -91,8 +91,7 @@ SAND_DEFAULTS = {
     "voxel": 0.005,
     "friction": 0.68,
 }
-# A glass knocked over: about 0.5 l in a stream 2 cm across. A puddle of
-# water stands about 5 mm deep, so a voxel over 5 mm loses it.
+# A glass knocked over: about 0.5 l in a stream 2 cm across.
 LIQUID_DEFAULTS = {
     "radius": 0.01,
     "above": 0.2,

@@ -20,4 +20,7 @@ Animation in Blender writes the same EXRs.
 - Water, glass and chrome see the footage. A ray they bend or reflect onto the
   surface, a proxy or a holdout shows the plate where the camera saw that point.
   A ray that misses them, as through water falling off the table's edge, shows
-  the plate on a backdrop far in front of the camera.
+  the plate the camera saw in its direction. A mirror-smooth surface, as water,
+  sees the plate's edge row past the frame's sides and bottom, and a lit ceiling
+  fading in above it, so water keeps a sheen where it mirrors the room over the
+  table. A rough surface sees the scene's world outside the frame.

@@ -25,9 +25,8 @@ planar track over the clip. The image takes the clip's light: where the plane
 falls under its own brightest light, in a shadow or a falloff, the image darkens
 by as much. It blurs with the plane's motion over the plate's shutter, the same
 one the CG render uses, so an image sequence without blur keeps a sharp image.
-The 2D track loses a frame
-when fewer than 4 features held, or when they crowd into too small a part of the
-quad to place its corners within 1.5 px.
+The 2D track loses a frame when fewer than 4 features held, or when they crowd
+into too small a part of the quad to place its corners within 1.5 px.
 
 When the clip has a solved camera, the flat thing is also placed in 3D, and a
 mesh plane with the image sits there. Its corners, seen through the solved

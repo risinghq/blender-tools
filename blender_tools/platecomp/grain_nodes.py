@@ -82,8 +82,12 @@ def add_grain(tree, image, grain):
         # Each channel moves by the same display amount, as the plate's
         # grain does; a dark channel's steeper curve needs less linear.
         channel = channels.outputs[name]
+        # An emitter, a flame, is bright where it is nearly clear, and its
+        # unpremultiplied level runs far past white. Display stops at 1, and
+        # so does the slope it gets.
         level = _math(tree, "DIVIDE", channel, opacity)
-        curve = _math(tree, "POWER", _math(tree, "MAXIMUM", level, 0.0), EXPONENT)
+        level = _math(tree, "MINIMUM", _math(tree, "MAXIMUM", level, 0.0), 1.0)
+        curve = _math(tree, "POWER", level, EXPONENT)
         slope = _math(tree, "MAXIMUM", _math(tree, "MULTIPLY", curve, SLOPE), TOE)
         delta = _math(tree, "MULTIPLY", scaled, slope)
         tree.links.new(_math(tree, "ADD", channel, delta), combine.inputs[name])

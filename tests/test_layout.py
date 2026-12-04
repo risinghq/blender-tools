@@ -425,7 +425,26 @@ def test_liquid_poured_over_a_clicked_point_stops_and_holds_one_puddle(ground):
     assert liquid["top"] < 0.1, liquid
     assert liquid["low"] > -0.02, liquid
     assert liquid["reaches"] == [], liquid
+    # The water poured lies 3 mm deep, held by surface tension.
+    puddle = report["puddle"]
+    poured = np.pi * 0.03**2 * 1.0 * 0.1
+    assert puddle["area"] * 0.003 == pytest.approx(poured, rel=0.05), puddle
+    assert puddle["spills"] is False, puddle
     assert blend.with_name("liquid-liquid").is_dir()
+
+
+def test_a_puddle_spreads_past_the_walls_of_a_narrow_domain(ground):
+    blend, _ = oriented(ground, "liquid-narrow")
+    truth = json.loads(ground[1].read_text())
+    at = ",".join(f"{v:.3f}" for v in true_pixels(truth, 1, [[-0.1, 2.0, 0.0]])[0])
+
+    report = done("liquid", blend, "--at", 1, at, *COARSE_POUR, "--seconds", 0.1, "--around", 0.1)
+
+    # The domain's walls stand 0.13 from the pour. Its third of a litre lies
+    # 3 mm deep, 0.17 across, as on an open floor; capped at the walls it
+    # would cover a fifth less.
+    poured = np.pi * 0.03**2 * 1.0 * 0.1
+    assert report["puddle"]["area"] * 0.003 == pytest.approx(poured, rel=0.05), report["puddle"]
 
 
 def test_liquid_poured_on_an_outlined_surface_runs_off_its_edges(ground):
@@ -447,6 +466,8 @@ def test_liquid_poured_on_an_outlined_surface_runs_off_its_edges(ground):
     # is left on the last frame is falling below the table's top, where an
     # endless floor would have held it at 0.
     assert report["liquid"]["top"] < -0.02, report["liquid"]
+    # 3 mm of water over the table's top holds 0.12 l of the 1.4 l poured.
+    assert report["puddle"]["spills"] is True, report["puddle"]
 
 
 def test_cloth_dropped_over_a_clicked_point_and_over_an_object_comes_to_rest_on_them(ground):
@@ -489,7 +510,8 @@ def test_a_new_solve_clears_the_simulations_and_gives_back_the_filled_objects(gr
     assert {"Jug", "Box"} <= set(before["hidden"]), before
     assert "Jug" in before["fluid"] and len(before["keys"]) == 4, before
     assert "Jug" in before["drape"] and before["untagged"] == [], before
-    assert all(list(c.rglob("*.vdb")) for c in caches)
+    # Smoke bakes OpenVDB and liquid .uni, both under data/.
+    assert all(list(c.glob("data/*")) for c in caches)
 
     cleared, left = (s["result"] for s in steps(blend, ["clear"], ["leftovers"]))
 
@@ -497,7 +519,7 @@ def test_a_new_solve_clears_the_simulations_and_gives_back_the_filled_objects(gr
     assert left["blocks"] == [] and left["keys"] == [], left
     assert left["fluid"] == [] and left["drape"] == [], left
     assert not {"Jug", "Box"} & set(left["hidden"]), left
-    assert not any(list(c.rglob("*.vdb")) for c in caches)
+    assert not any(list(c.glob("data/*")) for c in caches)
 
 
 @pytest.mark.parametrize(

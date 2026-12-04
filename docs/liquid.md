@@ -26,12 +26,19 @@ otherwise out of the domain 0.2 m below the surface. Bound the surface with
   them drains away as off a table's edge. The report warns when water reaches a
   side that `--around` set, as it should have room to spread there.
 - `--voxel` is the cell size: 0.005 m is the default, and 0.01 m bakes about
-  eight times faster to try a pour. A puddle of water stands about 5 mm deep, so
-  a coarser grid loses it. A pour narrower than a voxel is refused, as it would
-  emit nothing.
+  eight times faster to try a pour. A pour narrower than a voxel is refused, as
+  it would emit nothing.
 - `--preset draft` sets a voxel of 0.01, and `--preset final` one of 0.004. The
   flags given with it win. The Liquid tab lists the same presets in its header.
 - The bake goes to `clip-liquid/` beside the `.blend`. The water is a glass-like
-  mesh that refracts the footage under it. The report names the last frame that
-  holds water. A sheet thinner than two voxels breaks into beads as it spreads,
-  so a pour looks best while it still runs, before the puddle thins.
+  mesh that refracts the footage under it. It stores its velocity, so the render
+  blurs falling water over the shutter. The report names the last frame that
+  holds water.
+- Where the water lands, it lies in a puddle 3 mm deep over a darker wet stain.
+  It grows for `--seconds` from the frame the water first lands, to the area
+  that holds the water poured or the object's volume. It spreads past the
+  domain's sides. Its edge stops at a step or a drop of the set, as water pins
+  at a sharp edge. It runs over only when the set inside those edges cannot hold
+  the water, and only then does the bake's water falling past the set's edge
+  stay in the render. The report gives the puddle's first frame, its radius and
+  area, and whether it spills.

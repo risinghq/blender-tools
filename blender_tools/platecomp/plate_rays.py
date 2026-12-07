@@ -83,6 +83,12 @@ def _plate_lookup(nodes, links, clip, lens_map):
     return texture.outputs["Color"]
 
 
+def plate_colour(tree, clip):
+    """The plate's colour where the camera saw the point a node in tree
+    shades."""
+    return _plate_lookup(tree.nodes, tree.links, clip, _lens_map(clip))
+
+
 def _smooth(nodes, links, value, low, high):
     """0 at low rising smoothly to 1 at high; high may be below low."""
     ramp = nodes.new("ShaderNodeMapRange")

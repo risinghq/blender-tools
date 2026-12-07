@@ -34,11 +34,11 @@ otherwise out of the domain 0.2 m below the surface. Bound the surface with
   mesh that refracts the footage under it. It stores its velocity, so the render
   blurs falling water over the shutter. The report names the last frame that
   holds water.
-- Where the water lands, it lies in a puddle 3 mm deep over a darker wet stain.
-  It grows for `--seconds` from the frame the water first lands, to the area
-  that holds the water poured or the object's volume. It spreads past the
-  domain's sides. Its edge stops at a step or a drop of the set, as water pins
-  at a sharp edge. It runs over only when the set inside those edges cannot hold
-  the water, and only then does the bake's water falling past the set's edge
-  stay in the render. The report gives the puddle's first frame, its radius and
-  area, and whether it spills.
+- Where the water lands, it lies in a puddle 3 mm deep over a wet stain, where
+  the set's own colour turns darker and deeper. It grows for `--seconds` from
+  the frame the water first lands, to the area that holds the water poured or
+  the object's volume. It spreads past the domain's sides. Its edge stops at a
+  step or a drop of the set, as water pins at a sharp edge. It runs over only
+  when the set inside those edges cannot hold the water, and only then does the
+  bake's water falling past the set's edge stay in the render. The report gives
+  the puddle's first frame, its radius and area, and whether it spills.

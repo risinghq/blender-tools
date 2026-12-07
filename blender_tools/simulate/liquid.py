@@ -412,7 +412,7 @@ def add_liquid(
     liquid = _surface(scene, domain, low, high, voxel)
     volume = _volume(emitter) if source else math.pi * radius**2 * speed * seconds
     water = domain.data.materials[0]
-    puddle = add_puddle(scene, domain, _points, water, volume, seconds, low, high, voxel)
+    puddle = add_puddle(scene, clip, domain, _points, water, volume, seconds, low, high, voxel)
     warnings = _warnings(scene, liquid, cut, puddle)
     report = {
         "units": units(scene),

@@ -1,8 +1,8 @@
 """The puddle a liquid leaves on the set: a sheet of water DEPTH deep with a
 rounded edge, pinned where it has spread and growing with the water that has
-landed, over a wet stain on the set. Mantaflow has no surface tension, so its
-own sheet spreads until it is thinner than a voxel and breaks up; the puddle
-stands in for it, and the domain's mesh keeps only the water above it."""
+landed, over a wet stain on the set. Mantaflow's own sheet spreads until it is
+thinner than a voxel and breaks up; the puddle stands in for it, and the
+domain's mesh keeps only the water above it."""
 
 import itertools
 import math
@@ -13,6 +13,7 @@ import numpy as np
 from mathutils import Vector
 
 from ..core.scene import HOLDOUT, LIQUID_DOMAIN, PROXY, SURFACE, tag, tagged, world_tree
+from ..platecomp.plate_rays import plate_colour
 
 # Water on paper or wood stands about 3 mm, held by surface tension.
 DEPTH = 0.003
@@ -20,8 +21,13 @@ SEGMENTS = 256
 RINGS = 48
 # The stain reaches this share of the radius past the water's edge.
 FADE = 0.15
-# How much the stain darkens the set under the water.
-WET = 0.15
+# Water fills the set's pores, and less light comes back out of it: each
+# channel of the plate under the stain falls to its WET_POWER, so the darker
+# channels fall further and the stain darkens and deepens in colour, where a
+# grey veil only dims it. WET is how much of that the stain at its wettest
+# shows; paper white at 0.8 falls about 16%.
+WET = 0.8
+WET_POWER = 2.0
 # Paper and wood soak unevenly: coarse noise of EDGE_SCALE cells a metre
 # moves the stain's edge by up to RAGGED of its fade, and finer noise of
 # SOAK_SCALE cells varies its darkness by MOTTLE.
@@ -251,19 +257,28 @@ def _disc(name, rows, wet=None):
     return mesh
 
 
-def _wet_material():
+def _wet_material(clip):
+    """The plate darkened as wet, shown over it as much as the stain is wet."""
     mat = tag(bpy.data.materials.new("Wet Set"), LIQUID_DOMAIN)
-    nodes, links = mat.node_tree.nodes, mat.node_tree.links
-    shader = nodes["Principled BSDF"]
-    shader.inputs["Base Color"].default_value = (0, 0, 0, 1)
-    shader.inputs["Roughness"].default_value = 1.0
-    shader.inputs["Specular IOR Level"].default_value = 0.0
+    tree = mat.node_tree
+    nodes, links = tree.nodes, tree.links
+    nodes.remove(nodes["Principled BSDF"])
+    wet = nodes.new("ShaderNodeVectorMath")
+    wet.operation = "POWER"
+    links.new(plate_colour(tree, clip), wet.inputs[0])
+    wet.inputs[1].default_value = (WET_POWER,) * 3
+    # The plate is the colour the camera recorded, so it is emitted as is.
+    emission = nodes.new("ShaderNodeEmission")
+    links.new(wet.outputs[0], emission.inputs["Color"])
+    shown = nodes.new("ShaderNodeMixShader")
+    links.new(nodes.new("ShaderNodeBsdfTransparent").outputs[0], shown.inputs[1])
+    links.new(emission.outputs[0], shown.inputs[2])
+    links.new(shown.outputs[0], nodes["Material Output"].inputs["Surface"])
     stain = nodes.new("ShaderNodeAttribute")
     stain.attribute_name = "wet"
     # The puddle's nodes place the stain in world space, so its object
     # coordinates are the set's and the noise stays put as it grows.
     coords = nodes.new("ShaderNodeTexCoord").outputs["Object"]
-    tree = mat.node_tree
     rag, soak = _noise(tree, coords, EDGE_SCALE), _noise(tree, coords, SOAK_SCALE)
     shifted = _math(tree, "MULTIPLY_ADD", rag, 2 * RAGGED, -RAGGED)
     edge = _math(tree, "ADD", stain.outputs["Fac"], shifted)
@@ -273,7 +288,7 @@ def _wet_material():
     reach.inputs["From Max"].default_value = 0.75
     links.new(edge, reach.inputs["Value"])
     depth = _math(tree, "MULTIPLY_ADD", soak, 2 * MOTTLE * WET, (1 - MOTTLE) * WET)
-    links.new(_math(tree, "MULTIPLY", reach.outputs["Result"], depth), shader.inputs["Alpha"])
+    links.new(_math(tree, "MULTIPLY", reach.outputs["Result"], depth), shown.inputs[0])
     return mat
 
 
@@ -432,9 +447,10 @@ def _modifier(obj, tree, **inputs):
     return mod
 
 
-def add_puddle(scene, domain, points_of, water, volume, seconds, low, high, voxel):
+def add_puddle(scene, clip, domain, points_of, water, volume, seconds, low, high, voxel):
     """Lay the puddle that volume of water from the liquid in domain makes
-    as it lands over seconds, low..high the domain's corners, and clip the
+    as it lands over seconds on clip's set, low..high the domain's corners,
+    and clip the
     domain's mesh to the water above it. points_of(domain) gives its mesh's
     points on the current frame. The puddle and stain go under the domain's
     tag. Returns its report, or None when no water lands on the set."""
@@ -490,7 +506,7 @@ def add_puddle(scene, domain, points_of, water, volume, seconds, low, high, voxe
         (
             "Wet",
             _disc("Wet", stain_rows, wet=(1, 1, 1, 0.5, 0.15, 0)),
-            _wet_material(),
+            _wet_material(clip),
             0.0,
             WET_LIFT,
         ),

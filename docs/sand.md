@@ -26,10 +26,15 @@ colliders, and a moving one pushes the sand.
   degrees.
 - `--preset draft` sets a voxel of 0.01, and `--preset final` one of 0.005. The
   flags given with it win. The Sand tab lists the same presets in its header.
-- The bake goes to `clip-sand/` beside the `.blend`, one PLY of particle
-  positions per frame. A `Sand` object reads them back and wraps them in one
-  smoothed surface. Its material draws grains 0.7 mm across, each with its own
-  tint and bump, so the pile renders as fine sand.
+- The bake goes to `clip-sand/` beside the `.blend`, two PLYs per frame.
+  `grains_NNNN.ply` holds the particle positions. `render_NNNN.ply` holds 64
+  render grains per particle in the pile's outer shell and in the stream, each
+  at a fixed place around its particle, with a fixed `tint` and its particle's
+  velocity as `vx`, `vy` and `vz`. A `Sand` object draws the render grains as
+  points 0.4 mm across, each its own colour, over a darker smoothed core set a
+  little inside the pile. About one grain in twelve is smooth and glints. When
+  the plate has a shutter, falling grains blur along their velocity. Frames
+  after the pile settles are hard links to the last frame written.
 - The extension carries the `warp-lang` and `newton` wheels for its platform.
   The solver runs on the CPU. A draft pour of about 1,400 grains over 60 frames
   bakes in under 10 seconds.

@@ -45,33 +45,53 @@ COLLIDER_FRICTION = 0.5
 MAX_GRAINS = 400_000
 # A grain slower than this, in units per second, is at rest.
 AT_REST = 0.05
-# The solver's grains render as one surface: a sphere of SURFACE_RADIUS
-# spacings around each, joined on a grid of SURFACE_VOXEL spacings and
-# smoothed by a mean SMOOTH_WIDTH voxels wide SMOOTH_PASSES times. Two
+# Under the render grains the solver's grains are one core: a sphere of
+# CORE_RADIUS spacings around each, joined on a grid of SURFACE_VOXEL spacings
+# and smoothed by a mean SMOOTH_WIDTH voxels wide SMOOTH_PASSES times. Two
 # passes keep the slump ridges, ragged toe and peak a poured pile shows; ten
-# blurred it about 5 mm and it read as paste.
-SURFACE_RADIUS = 1.5
+# blurred it about 5 mm and it read as paste. The render grains reach
+# GRAIN_REACH spacings out; at 0.6 the core's top sits under them, so no core
+# shows through. SDF Grid Offset cannot shrink it: it grows the surface
+# for either sign.
+CORE_RADIUS = 0.6
 SURFACE_VOXEL = 0.5
 SMOOTH_WIDTH = 3
 SMOOTH_PASSES = 2
-# The surface also wraps a copy of the grains this many spacings lower. A
-# surface around the grains alone curls under its bottom edge, and the pile
-# sits on a rounded lip; the copy carries its flanks into the set.
+# The core also wraps a copy of the grains this many spacings lower. A core
+# around the grains alone curls under its bottom edge, and the pile sits on a
+# rounded lip; the copy carries its flanks into the set.
 SUNK = 2
 # A grain falling faster than this, in units per second, and more than
-# FALLING_GAP spacings from any slower grain, is in the stream. The stream
-# draws as loose grains: wrapped in the surface it is a smooth rope.
+# FALLING_GAP spacings from any slower grain, is in the stream. The core
+# leaves the stream out: wrapped in it, the stream is a smooth rope.
 FALLING = 0.6
 FALLING_GAP = 3
-# Each stream grain draws as STREAM_GRAINS points of radius GRAIN / 2
-# scattered up to STREAM_SPREAD spacings from it, so the nozzle's layers do
-# not show as rings.
-STREAM_GRAINS = 30
-STREAM_SPREAD = 2.5
-# A fine sand grain is about this across, in metres. The material draws
-# grains of this size on the surface with a colour and a bump each.
+# A fine sand grain is about this across, in metres.
 GRAIN = 0.0004
+# Each solver grain carries RENDER_GRAINS points GRAIN across at fixed offsets,
+# uniform in a ball GRAIN_REACH spacings in radius. At voxel 0.005 a solver
+# grain is 1.7 mm across, and 64 points in it sit about one GRAIN apart. At
+# half a spacing the balls leave gaps where the core shows as dark seams; at
+# 0.75 they overlap. Newton's render grains keep to the ball by pushing strays
+# onto its surface, so they gather on a hollow shell that renders as a ring
+# around each solver grain. Only the solver grains in cells SHELL spacings
+# across that touch the outside write theirs: the rest are hidden.
+RENDER_GRAINS = 64
+GRAIN_REACH = 0.75
+SHELL = 2
+# The core stands for the shadowed gaps between grains: CORE_SHADE as
+# bright as a grain.
+CORE_SHADE = 0.9
 GRAIN_BUMP = 1.0
+# The grains are frosted quartz; the core's gaps are matte.
+GRAIN_ROUGHNESS = 0.55
+CORE_ROUGHNESS = 0.9
+# One grain in GLINT_SHARE has a fresh, smooth face that throws a point of
+# light; the rest are frosted. A grain's glint comes from its tint scaled by
+# GLINT_HASH, so the glinting grains do not all share one colour.
+GLINT_SHARE = 0.08
+GLINT_ROUGHNESS = 0.12
+GLINT_HASH = 7919.0
 # Quartz and feldspar tans, with a few pale and a few dark grains. A grain
 # whose random value is at or past a position, and before the next, takes its
 # colour. Darker or paler outliers read as cork, not sand.
@@ -87,6 +107,7 @@ TINTS = (
 MOTTLE = 0.12
 MOTTLE_SCALE = 25.0
 FRAME_FILE = "grains_{frame:04}.ply"
+RENDER_FILE = "render_{frame:04}.ply"
 MISSING = (
     "Sand needs the warp-lang and newton wheels: install the Sand over Footage "
     "extension, or run uv sync in the checkout"
@@ -334,6 +355,7 @@ class _Simulation:
             self.moving.append((body, track))
         self.model = builder.finalize(device="cpu")
         self.newton, self.column, self.release, self.fall = newton, grains, release, fall
+        self.spacing = spacing
         self.waiting = release > 0
         self._set_active()
         mpm = self.model.mpm
@@ -351,6 +373,9 @@ class _Simulation:
         self._place(0, 0.0)
         self.solver = SolverImplicitMPM(self.model, config)
         self.solver.reset(self.state)
+        rng = np.random.default_rng(2)
+        self.offsets = _in_ball(rng, (len(grains), RENDER_GRAINS), GRAIN_REACH * spacing)
+        self.tints = rng.random(self.offsets.shape[:2], np.float32)
 
     def _place(self, frame, t):
         if not self.moving:
@@ -403,6 +428,42 @@ class _Simulation:
     def speeds(self):
         return np.linalg.norm(self.state.particle_qd.numpy()[~self.waiting], axis=1)
 
+    def render_grains(self):
+        """(positions, tints, velocities) of the render grains of the poured
+        grains in the pile's outer shell. A render grain moves with its
+        solver grain."""
+        poured = ~self.waiting
+        q = self.state.particle_q.numpy()
+        outer = np.zeros_like(poured)
+        outer[poured] = _shell(q[poured], self.spacing)
+        render = q[outer][:, None] + self.offsets[outer]
+        velocities = np.repeat(self.state.particle_qd.numpy()[outer], RENDER_GRAINS, axis=0)
+        return render.reshape(-1, 3), self.tints[outer].ravel(), velocities
+
+
+def _in_ball(rng, shape, radius):
+    """Points of shape, (..., 3), uniform in a ball of radius around 0."""
+    direction = rng.normal(size=(*shape, 3))
+    direction /= np.linalg.norm(direction, axis=-1, keepdims=True)
+    return direction * radius * rng.random((*shape, 1)) ** (1 / 3)
+
+
+def _shell(points, spacing):
+    """Whether each of points, solver grains spacing apart, sits in a cell
+    SHELL spacings across with an empty cell beside it. The cells under the
+    lowest are full, as the ground hides the pile's underside."""
+    if not len(points):
+        return np.zeros(0, bool)
+    cell = SHELL * spacing
+    index = np.floor((points - points.min(axis=0)) / cell).astype(int) + 1
+    full = np.zeros(index.max(axis=0) + 2, bool)
+    full[tuple(index.T)] = True
+    full[:, :, 0] = True
+    inner = full
+    for axis in range(3):
+        inner = inner & np.roll(inner, 1, axis) & np.roll(inner, -1, axis)
+    return ~inner[tuple(index.T)]
+
 
 def _rotate(points, q):
     """points turned by the quaternion q, (x, y, z, w)."""
@@ -422,26 +483,70 @@ def _cache(scene):
     return f"//{stem}-sand/"
 
 
-def write_ply(path, points):
-    """points as a binary PLY of vertices with float x, y and z."""
+def write_ply(path, points, **values):
+    """points as a binary PLY of vertices with float x, y and z, and a float
+    property for each of values, an array as long as points."""
+    names = ["x", "y", "z", *values]
+    rows = np.empty(len(points), [(name, "<f4") for name in names])
+    for i, axis in enumerate("xyz"):
+        rows[axis] = np.asarray(points)[:, i]
+    for name, value in values.items():
+        rows[name] = value
+    properties = "".join(f"property float {name}\n" for name in names)
     header = (
         "ply\nformat binary_little_endian 1.0\n"
-        f"element vertex {len(points)}\n"
-        "property float x\nproperty float y\nproperty float z\nend_header\n"
+        f"element vertex {len(points)}\n{properties}end_header\n"
     )
     with open(path, "wb") as f:
         f.write(header.encode("ascii"))
-        f.write(np.asarray(points, "<f4").tobytes())
+        f.write(rows.tobytes())
 
 
-def _material():
+def _tinted(nodes, links, pick, shade):
+    """A colour socket: the TINTS colour at the value of the socket pick,
+    times shade, drifting by MOTTLE over patches of the object."""
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.interpolation = "CONSTANT"
+    elements = ramp.color_ramp.elements
+    for _ in TINTS[2:]:
+        elements.new(0.5)
+    # Blender keeps the elements sorted by position, so they are set from
+    # the last, each below the one set before it.
+    for element, (at, colour) in reversed(list(zip(elements, TINTS, strict=True))):
+        element.position, element.color = at, colour
+    links.new(pick, ramp.inputs["Fac"])
+    coord = nodes.new("ShaderNodeTexCoord")
+    patches = nodes.new("ShaderNodeTexNoise")
+    patches.inputs["Scale"].default_value = MOTTLE_SCALE
+    patches.inputs["Detail"].default_value = 4.0
+    links.new(coord.outputs["Object"], patches.inputs["Vector"])
+    # Noise's Fac spends most of its range between 0.3 and 0.7.
+    drift = nodes.new("ShaderNodeMapRange")
+    for name, value in (
+        ("From Min", 0.3),
+        ("From Max", 0.7),
+        ("To Min", shade * (1.0 - MOTTLE)),
+        ("To Max", shade * (1.0 + MOTTLE)),
+    ):
+        drift.inputs[name].default_value = value
+    links.new(patches.outputs["Fac"], drift.inputs["Value"])
+    tint = nodes.new("ShaderNodeMix")
+    tint.data_type = "RGBA"
+    tint.blend_type = "MULTIPLY"
+    tint.inputs["Factor"].default_value = 1.0
+    links.new(ramp.outputs["Color"], tint.inputs["A"])
+    links.new(drift.outputs["Result"], tint.inputs["B"])
+    return tint.outputs["Result"]
+
+
+def _core_material():
     """A matte surface of GRAIN-sized Voronoi cells, each a colour from
-    TINTS and a bump of its own. The cells hold to the object, so the
-    grains do not swim as the pile grows."""
-    mat = tag(bpy.data.materials.new("Sand"), SAND)
+    TINTS at CORE_SHADE and a bump of its own. The cells hold to the object,
+    so they do not swim as the pile grows."""
+    mat = tag(bpy.data.materials.new("Sand Core"), SAND)
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     bsdf = nodes["Principled BSDF"]
-    bsdf.inputs["Roughness"].default_value = 0.9
+    bsdf.inputs["Roughness"].default_value = CORE_ROUGHNESS
     coord = nodes.new("ShaderNodeTexCoord")
     cells = nodes.new("ShaderNodeTexVoronoi")
     cells.inputs["Scale"].default_value = 1.0 / GRAIN
@@ -453,37 +558,30 @@ def _material():
     links.new(cells.outputs["Color"], pick.inputs["Color"])
     links.new(cells.outputs["Distance"], bump.inputs["Height"])
     links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
-    ramp = nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.interpolation = "CONSTANT"
-    elements = ramp.color_ramp.elements
-    for _ in TINTS[2:]:
-        elements.new(0.5)
-    # Blender keeps the elements sorted by position, so they are set from
-    # the last, each below the one set before it.
-    for element, (at, colour) in reversed(list(zip(elements, TINTS, strict=True))):
-        element.position, element.color = at, colour
-    links.new(pick.outputs["Red"], ramp.inputs["Fac"])
-    patches = nodes.new("ShaderNodeTexNoise")
-    patches.inputs["Scale"].default_value = MOTTLE_SCALE
-    patches.inputs["Detail"].default_value = 4.0
-    links.new(coord.outputs["Object"], patches.inputs["Vector"])
-    # Noise's Fac spends most of its range between 0.3 and 0.7.
-    drift = nodes.new("ShaderNodeMapRange")
-    for name, value in (
-        ("From Min", 0.3),
-        ("From Max", 0.7),
-        ("To Min", 1.0 - MOTTLE),
-        ("To Max", 1.0 + MOTTLE),
-    ):
-        drift.inputs[name].default_value = value
-    links.new(patches.outputs["Fac"], drift.inputs["Value"])
-    tint = nodes.new("ShaderNodeMix")
-    tint.data_type = "RGBA"
-    tint.blend_type = "MULTIPLY"
-    tint.inputs["Factor"].default_value = 1.0
-    links.new(ramp.outputs["Color"], tint.inputs["A"])
-    links.new(drift.outputs["Result"], tint.inputs["B"])
-    links.new(tint.outputs["Result"], bsdf.inputs["Base Color"])
+    links.new(_tinted(nodes, links, pick.outputs["Red"], CORE_SHADE), bsdf.inputs["Base Color"])
+    return mat
+
+
+def _grain_material():
+    """Each render grain a colour from TINTS picked by its tint, and
+    GLINT_SHARE of them smooth."""
+    mat = tag(bpy.data.materials.new("Sand Grains"), SAND)
+    nodes, links = mat.node_tree.nodes, mat.node_tree.links
+    bsdf = nodes["Principled BSDF"]
+    tint = nodes.new("ShaderNodeAttribute")
+    tint.attribute_name = "tint"
+    links.new(_tinted(nodes, links, tint.outputs["Fac"], 1.0), bsdf.inputs["Base Color"])
+    link = links.new
+    scaled = _math(nodes, link, "MULTIPLY", tint.outputs["Fac"], GLINT_HASH)
+    glints = _math(nodes, link, "LESS_THAN", _math(nodes, link, "FRACT", scaled), GLINT_SHARE)
+    roughness = _node(
+        nodes,
+        link,
+        "ShaderNodeMath",
+        {0: glints, 1: GLINT_ROUGHNESS - GRAIN_ROUGHNESS, 2: GRAIN_ROUGHNESS},
+        operation="MULTIPLY_ADD",
+    )
+    link(roughness.outputs[0], bsdf.inputs["Roughness"])
     return mat
 
 
@@ -507,11 +605,11 @@ def _math(n, link, operation, a, b=None):
     return _node(n, link, "ShaderNodeMath", inputs, operation=operation).outputs[0]
 
 
-def _read(n, link, cache, frame):
-    """The vertices of cache's PLY for frame, a socket."""
+def _read(n, link, cache, frame, name=FRAME_FILE):
+    """The vertices of cache's PLY name for frame, a socket."""
     path = _node(n, link, "FunctionNodeFormatString")
     path.format_items.new("INT", "frame")
-    path.inputs["Format"].default_value = cache + FRAME_FILE
+    path.inputs["Format"].default_value = cache + name
     link(frame, path.inputs["frame"])
     return _node(n, link, "GeometryNodeImportPLY", {"Path": path.outputs[0]}).outputs[0]
 
@@ -554,31 +652,36 @@ def _join(n, link, *geometries):
     return join.outputs[0]
 
 
-def _loose(n, link, points, spacing):
-    """points, the falling grains, each drawn as STREAM_GRAINS loose grains."""
-    copies = _node(
-        n, link, "GeometryNodeDuplicateElements", {"Amount": STREAM_GRAINS}, domain="POINT"
-    )
-    link(points, copies.inputs["Geometry"])
-    spread = STREAM_SPREAD * spacing
-    scatter = _node(n, link, "FunctionNodeRandomValue", data_type="FLOAT_VECTOR")
-    scatter.inputs["Min"].default_value = (-spread,) * 3
-    scatter.inputs["Max"].default_value = (spread,) * 3
-    moved = _node(
+def _render_grains(n, link, cache, frame, material):
+    """The render grains of cache for frame: points GRAIN across in
+    material, carrying their velocity for motion blur."""
+    mesh = _read(n, link, cache, frame, RENDER_FILE)
+    points = _node(n, link, "GeometryNodeMeshToPoints", {"Mesh": mesh, "Radius": GRAIN / 2})
+    axes = [
+        _node(n, link, "GeometryNodeInputNamedAttribute", {"Name": name}, data_type="FLOAT")
+        for name in ("vx", "vy", "vz")
+    ]
+    combined = _node(n, link, "ShaderNodeCombineXYZ", dict(enumerate(a.outputs[0] for a in axes)))
+    # Cycles blurs a point cloud along its attribute velocity, in units a
+    # second.
+    moving = _node(
         n,
         link,
-        "GeometryNodeSetPosition",
-        {"Geometry": copies.outputs[0], "Offset": scatter.outputs["Value"]},
+        "GeometryNodeStoreNamedAttribute",
+        {"Geometry": points.outputs[0], "Name": "velocity", "Value": combined.outputs[0]},
+        data_type="FLOAT_VECTOR",
+        domain="POINT",
     )
-    sized = _node(
-        n, link, "GeometryNodeSetPointRadius", {"Points": moved.outputs[0], "Radius": GRAIN / 2}
+    shade = _node(
+        n, link, "GeometryNodeSetMaterial", {"Geometry": moving.outputs[0], "Material": material}
     )
-    return sized.outputs[0]
+    return shade.outputs["Geometry"]
 
 
-def _surface(n, link, points, spacing):
-    """One smooth mesh around points, solver grains spacing apart, and a
-    copy of them SUNK spacings lower: the pile's surface."""
+def _core(n, link, points, spacing, material):
+    """One smooth mesh in material around points, solver grains spacing
+    apart, and a copy of them SUNK spacings lower: the pile under its render
+    grains."""
     lower = _node(
         n,
         link,
@@ -587,7 +690,7 @@ def _surface(n, link, points, spacing):
     )
     points = _join(n, link, points, lower.outputs[0])
     field = n.new("GeometryNodePointsToSDFGrid")
-    field.inputs["Radius"].default_value = SURFACE_RADIUS * spacing
+    field.inputs["Radius"].default_value = CORE_RADIUS * spacing
     field.inputs["Voxel Size"].default_value = SURFACE_VOXEL * spacing
     mean = n.new("GeometryNodeSDFGridMean")
     mean.inputs["Width"].default_value = SMOOTH_WIDTH
@@ -598,13 +701,16 @@ def _surface(n, link, points, spacing):
     link(field.outputs[0], mean.inputs["Grid"])
     link(mean.outputs[0], mesh.inputs["Grid"])
     link(mesh.outputs[0], smooth.inputs["Geometry"])
-    return smooth.outputs["Geometry"]
+    shade = _node(
+        n, link, "GeometryNodeSetMaterial", {"Geometry": smooth.outputs[0], "Material": material}
+    )
+    return shade.outputs["Geometry"]
 
 
-def _points_tree(scene, cache, spacing, material):
-    """Geometry nodes that read the frame's PLY from cache, grains of the
-    solver spacing apart, and draw them in material: the stream as loose
-    grains, the rest wrapped in one surface."""
+def _points_tree(scene, cache, spacing):
+    """Geometry nodes that read the frame's PLYs from cache and draw the
+    render grains over a core around the solver grains, spacing apart. The
+    stream has no core."""
     tree = tag(bpy.data.node_groups.new("Sand", "GeometryNodeTree"), SAND)
     tree.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
     tree.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
@@ -622,11 +728,10 @@ def _points_tree(scene, cache, spacing, material):
     # surface wraps it, or the stream digs a pit where it lands.
     near = _node(n, link, "GeometryNodeProximity", {0: slow}, target_element="POINTS")
     landed = _math(n, link, "LESS_THAN", near.outputs["Distance"], FALLING_GAP * spacing)
-    landing, stream = _split(n, link, fast, landed)
-    pile = _surface(n, link, _join(n, link, slow, landing), spacing)
-    geometry = _join(n, link, pile, _loose(n, link, stream, spacing))
-    shade = _node(n, link, "GeometryNodeSetMaterial", {"Geometry": geometry, "Material": material})
-    link(shade.outputs["Geometry"], out.inputs[0])
+    landing = _split(n, link, fast, landed)[0]
+    core = _core(n, link, _join(n, link, slow, landing), spacing, _core_material())
+    grains = _render_grains(n, link, cache, frame, _grain_material())
+    link(_join(n, link, core, grains), out.inputs[0])
     return tree
 
 
@@ -635,21 +740,32 @@ def _sand_object(scene, cache, spacing):
     obj = tag(bpy.data.objects.new("Sand", mesh), SAND)
     scene.collection.objects.link(obj)
     modifier = obj.modifiers.new("Sand", "NODES")
-    modifier.node_group = _points_tree(scene, cache, spacing, _material())
+    modifier.node_group = _points_tree(scene, cache, spacing)
     return obj
 
 
 def _bake(scene, sim, substeps, frame_dt, folder):
-    """Write the grains of every frame of the scene to folder. Once the sand
-    has settled, the frames left repeat its pose without stepping."""
+    """Write the solver and render grains of every frame of the scene to
+    folder. Once the sand has settled, the frames left link to its last
+    pose's files without stepping."""
     folder.mkdir(parents=True, exist_ok=True)
-    for old in folder.glob("grains_*.ply"):
+    for old in [*folder.glob("grains_*.ply"), *folder.glob("render_*.ply")]:
         old.unlink()
     dt = frame_dt / substeps
     first, last = scene.frame_start, scene.frame_end
-    settled = False
+    settled = repeat = False
     for index, frame in enumerate(range(first, last + 1)):
+        if repeat:
+            for name in (FRAME_FILE, RENDER_FILE):
+                (folder / name.format(frame=frame)).hardlink_to(
+                    folder / name.format(frame=frame - 1)
+                )
+            continue
         write_ply(folder / FRAME_FILE.format(frame=frame), sim.grains())
+        render, tints, velocities = sim.render_grains()
+        vx, vy, vz = velocities.T
+        write_ply(folder / RENDER_FILE.format(frame=frame), render, tint=tints, vx=vx, vy=vy, vz=vz)
+        repeat = settled
         if frame < last and not settled:
             sim.frame(index, substeps, dt)
             settled = sim.settled()

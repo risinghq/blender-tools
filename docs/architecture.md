@@ -31,6 +31,7 @@ commands in `blender_tools.cli`.
 | [`tools/build.py`](../tools/build.py)                             | Builds every extension and the extension repository into `dist/`.                                                                                             |
 | [`tools/demos.py`](../tools/demos.py)                             | Builds a demo `.blend` and its footage for each extension into `dist/demos/`, with `tools/open_clip.py` for the clips it leaves untracked.                    |
 | [`tools/install-blender.sh`](../tools/install-blender.sh)         | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                                                                 |
+| [`tools/install-blender.ps1`](../tools/install-blender.ps1)       | Downloads the portable Windows Blender 5.3 into `%LOCALAPPDATA%\blender-tools\blender\`.                                                                      |
 | [`tests/`](../tests/)                                             | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                                                            |
 
 `blender_tools.core` modules:
@@ -68,12 +69,13 @@ commands in `blender_tools.cli`.
 
 Every run goes through `blender_tools.core.runner`. It starts Blender with one
 `--python-expr` that puts the code root on `sys.path` and calls
-`blender_tools.core.session.start()`. A JSON spec after `--` names a script file
-or a module, its arguments, the output folder and the paths sent with it. The
-session runs the script as `__main__`, writes `run.json` in the output folder,
-and quits Blender with the script's exit code. In the background Blender quits
-when the script returns. With a window, a script can yield waits so the window
-draws. Blender quits when the steps end, and after the timeout in any case.
+`blender_tools.core.session.start()`. A base64-encoded JSON spec after `--`
+names a script file or a module, its arguments, the output folder and the paths
+sent with it. The session runs the script as `__main__`, writes `run.json` in
+the output folder, and quits Blender with the script's exit code. In the
+background Blender quits when the script returns. With a window, a script can
+yield waits so the window draws. Blender quits when the steps end, and after the
+timeout in any case.
 
 - On this host the output folder is the caller's.
 - The Windows Blender gets every path as a `C:\` or `\\wsl.localhost\` path from

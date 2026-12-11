@@ -18,6 +18,7 @@ When the spec names an output folder, run.json there records how the run
 ended: "ok", "refused", "error" with the traceback, or "timeout".
 """
 
+import base64
 import json
 import os
 import runpy
@@ -175,7 +176,8 @@ def _timeout():
 
 
 def start():
-    _run["spec"] = _absolute(json.loads(sys.argv[sys.argv.index("--") + 1]))
+    encoded = sys.argv[sys.argv.index("--") + 1]
+    _run["spec"] = _absolute(json.loads(base64.urlsafe_b64decode(encoded)))
     _run["started"] = time.monotonic()
     if _run["spec"]["out"] is not None:
         os.makedirs(_run["spec"]["out"], exist_ok=True)

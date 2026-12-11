@@ -24,6 +24,11 @@ description = "Run the tests in parallel, one file per worker"
 depends = ["blender"]
 run = "uv run pytest -n auto --dist loadfile"
 
+[tasks."test:quick"]
+description = "Run the tests that need no Blender; the ones that start it skip"
+env = { BLENDER = "none" }
+run = "uv run pytest -n auto --dist loadfile"
+
 [tasks.build]
 description = "Build every extension and the extension repository into dist/"
 depends = ["blender"]

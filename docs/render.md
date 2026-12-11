@@ -14,9 +14,10 @@ Animation in Blender writes the same EXRs.
 - A render replaces only its own frames in those folders, so a stopped render
   resumes with `--frames` from the frame it stopped on.
 - `--hosts zeus,poseidon` splits the frames into batches over those fleet hosts
-  through `cap`, with the smoke or liquid cache and the images the file reads
-  sent once to each host. A host that fails stops, and the others render its
-  batch. `--batch N` sets the frames in a batch.
+  through `cap`, or a Windows PC named `win:NAME` over ssh, with the smoke or
+  liquid cache and the images the file reads sent once to each host. A host that
+  fails stops, and the others render its batch. `--batch N` sets the frames in a
+  batch.
 - Water, glass and chrome see the footage. A ray they bend or reflect onto the
   surface, a proxy or a holdout shows the plate where the camera saw that point.
   A ray that misses them, as through water falling off the table's edge, shows

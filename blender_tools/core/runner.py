@@ -1,5 +1,6 @@
 """Find Blender and run Python in it: on this host, with the Windows Blender
-from WSL, or on a fleet host through cap. Plain Python, no bpy.
+from WSL, on a fleet host through cap, or on a Windows PC over ssh. Plain
+Python, no bpy.
 
 Every run starts Blender with BOOT, which hands a spec to
 blender_tools.core.session. The spec names a script file or a module, its
@@ -7,6 +8,7 @@ arguments, the folder its outputs go to, and the paths sent with it.
 """
 
 import argparse
+import base64
 import json
 import os
 import shlex
@@ -23,7 +25,6 @@ TIMEOUT = 600.0
 LINUX_BLENDER = Path.home() / ".cache/cap/blender/blender-5.3.0-linux-x64/blender"
 WINDOWS_BLENDER = Path(r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe")
 WSL_BLENDER = Path("/mnt/c/Program Files/Blender Foundation/Blender 5.3/blender.exe")
-REMOTE_RUNS = '"$HOME"/.cache/blender-tools/runs'
 BOOT = (
     "import os, sys; sys.dont_write_bytecode = True; "
     "sys.path.insert(0, os.path.abspath({root!r})); "
@@ -82,8 +83,15 @@ def command(blender, spec, root, window=False, factory=True, blend=None):
         "--python-expr",
         BOOT.format(root=root),
         "--",
-        json.dumps(spec),
+        encode_spec(spec),
     ]
+
+
+def encode_spec(spec):
+    """spec as one URL-safe base64 word, which no shell between here and
+    Blender splits, expands or unquotes: cmd.exe has no quoting that holds
+    a JSON object's quotes and percent signs."""
+    return base64.urlsafe_b64encode(json.dumps(spec).encode()).decode()
 
 
 def echo(line):
@@ -174,22 +182,99 @@ class RemoteError(Exception):
     """A fleet host could not take a run, run it, or return its outputs."""
 
 
-def _cap(host, script):
-    if not shutil.which("cap"):
-        raise RemoteError("a fleet host needs cap, the fleet's command line")
-    return ["cap", "--host", host, "exec", "--", "sh", "-c", script]
-
-
-def remote_blender(host):
-    """The Blender binary on host, installed there first when it is absent."""
-    with open(ROOT / "tools/install-blender.sh", "rb") as script:
-        proc = subprocess.run(
-            _cap(host, "sh -s"), stdin=script, capture_output=True, text=True, errors="replace"
-        )
+def _installed(host, cmd, stdin=None):
+    """The last line cmd prints: the Blender binary an install script
+    found or installed on host."""
+    proc = subprocess.run(cmd, stdin=stdin, capture_output=True, text=True, errors="replace")
     lines = proc.stdout.strip().splitlines()
     if proc.returncode or not lines:
         raise RemoteError(f"cannot find or install Blender on {host}:\n{proc.stdout}{proc.stderr}")
-    return lines[-1]
+    return lines[-1].strip()
+
+
+class CapHost:
+    """A Linux fleet host, reached with `cap --host NAME exec`. Its commands
+    are sh scripts."""
+
+    runs = '"$HOME"/.cache/blender-tools/runs'
+
+    def __init__(self, name):
+        self.name = name
+
+    def call(self, script):
+        if not shutil.which("cap"):
+            raise RemoteError("a fleet host needs cap, the fleet's command line")
+        return ["cap", "--host", self.name, "exec", "--", "sh", "-c", script]
+
+    def blender(self):
+        with open(ROOT / "tools/install-blender.sh", "rb") as script:
+            return _installed(self.name, self.call("sh -s"), stdin=script)
+
+    def join(self, *parts):
+        return "/".join(parts)
+
+    def line(self, argv):
+        return shlex.join(argv)
+
+    def unpack(self, work):
+        return f"mkdir -p {work} && tar -xzf - -C {work}"
+
+    def run(self, work, line):
+        return f"cd {work} && {line}"
+
+    def pack(self, folder):
+        return f"tar -czf - -C {folder} .; s=$?; rm -rf {folder}; exit $s"
+
+    def remove(self, work):
+        return f"rm -rf {work}"
+
+
+class WindowsHost:
+    """A Windows PC with OpenSSH Server, reached with `ssh NAME`. Its
+    commands are cmd.exe lines, the shell Windows' sshd runs, and tar.exe
+    ships with Windows 10 and later."""
+
+    runs = r"%LOCALAPPDATA%\blender-tools\runs"
+
+    def __init__(self, name):
+        self.name = name
+
+    def call(self, script):
+        return ["ssh", "-o", "BatchMode=yes", self.name, script]
+
+    def blender(self):
+        source = (ROOT / "tools/install-blender.ps1").read_text(encoding="utf-8")
+        encoded = base64.b64encode(source.encode("utf-16-le")).decode()
+        return _installed(
+            self.name,
+            self.call(f"powershell -NoProfile -NonInteractive -EncodedCommand {encoded}"),
+        )
+
+    def join(self, *parts):
+        return "\\".join(parts)
+
+    def line(self, argv):
+        return subprocess.list2cmdline(argv)
+
+    def unpack(self, work):
+        return f'mkdir "{work}" && tar -xzf - -C "{work}"'
+
+    def run(self, work, line):
+        return f'cd /d "{work}" && {line}'
+
+    def pack(self, folder):
+        return f'tar -czf - -C "{folder}" . && rmdir /s /q "{folder}"'
+
+    def remove(self, work):
+        return f'rmdir /s /q "{work}"'
+
+
+def remote_host(name):
+    """The host a --host or --hosts name means: `win:NAME` is a Windows PC
+    reached over ssh, any other name a fleet host reached through cap."""
+    if name.startswith("win:"):
+        return WindowsHost(name.removeprefix("win:"))
+    return CapHost(name)
 
 
 def _packages():
@@ -218,9 +303,9 @@ def bundle(path, script, sent):
 
 
 class Remote:
-    """A folder on a fleet host under ~/.cache/blender-tools/runs/ that holds
-    the code under ROOT, a script and the sent paths, sent once for any
-    number of runs. Removed on close.
+    """A folder on a remote host, under its `runs` folder, that holds the
+    code under ROOT, a script and the sent paths, sent once for any number
+    of runs. Removed on close.
 
     `sent` holds the sent paths as the runs' specs name them, relative to
     the folder, in the order given.
@@ -228,21 +313,23 @@ class Remote:
 
     def __init__(self, host, sent=(), script=None):
         self.host = host
-        self.blender = remote_blender(host)
-        self.work = f"{REMOTE_RUNS}/{uuid.uuid4().hex[:12]}"
+        self.shell = remote_host(host)
+        self.blender = self.shell.blender()
+        self.work = self.shell.join(self.shell.runs, uuid.uuid4().hex[:12])
         with tempfile.TemporaryDirectory() as scratch:
             upload = Path(scratch) / "up.tgz"
             self.script, self.sent = bundle(upload, script, sent)
             with open(upload, "rb") as f:
                 proc = subprocess.run(
-                    _cap(host, f"mkdir -p {self.work} && tar -xzf - -C {self.work}"),
+                    self.shell.call(self.shell.unpack(self.work)),
                     stdin=f,
                     capture_output=True,
                     text=True,
+                    errors="replace",
                 )
         if proc.returncode:
             self.close()
-            raise RemoteError(f"cannot send the run to {host}:\n{proc.stderr}")
+            raise RemoteError(f"cannot send the run to {host}:\n{proc.stdout}{proc.stderr}")
 
     def __enter__(self):
         return self
@@ -262,24 +349,24 @@ class Remote:
         show=echo,
     ):
         """Run the script, or module, in headless Blender in the folder, its
-        outputs going to the subfolder out. blend is a .blend among the sent
-        paths to open first. Returns (exit code, last lines)."""
+        outputs going to the subfolder out, which the session makes. blend
+        is a .blend to open first: a sent path, or a path on the host.
+        Returns (exit code, last lines)."""
         spec = _spec(self.script, module, args, out, self.sent, timeout, relocate)
-        line = shlex.join(command(self.blender, spec, "code", blend=blend))
-        script = f"cd {self.work} && mkdir -p {shlex.quote(out)} && {line}"
-        return stream(_cap(self.host, script), show)
+        line = self.shell.line(command(self.blender, spec, "code", blend=blend))
+        return stream(self.shell.call(self.shell.run(self.work, line)), show)
 
     def fetch(self, out, into):
         """Copy the subfolder out into the local folder into, then remove it
         from the host."""
         into = Path(into)
         into.mkdir(parents=True, exist_ok=True)
-        folder = f"{self.work}/{shlex.quote(out)}"
+        folder = self.shell.join(self.work, out)
         with tempfile.TemporaryDirectory() as scratch:
             download = Path(scratch) / "down.tgz"
             with open(download, "wb") as f:
                 fetched = subprocess.run(
-                    _cap(self.host, f"tar -czf - -C {folder} .; s=$?; rm -rf {folder}; exit $s"),
+                    self.shell.call(self.shell.pack(folder)),
                     stdout=f,
                     stderr=subprocess.PIPE,
                 )
@@ -291,17 +378,29 @@ class Remote:
                 tar.extractall(into, filter="data")
 
     def close(self):
-        subprocess.run(_cap(self.host, f"rm -rf {self.work}"), capture_output=True)
+        subprocess.run(self.shell.call(self.shell.remove(self.work)), capture_output=True)
 
 
 def run_remote(
-    host, *, script=None, module=None, args=(), out, sent=(), timeout=TIMEOUT, show=echo
+    host,
+    *,
+    script=None,
+    module=None,
+    args=(),
+    out,
+    sent=(),
+    blend=None,
+    timeout=TIMEOUT,
+    show=echo,
 ):
-    """Run script or module in headless Blender on the fleet host host and
-    copy its outputs into out. Returns (exit code, last lines)."""
+    """Run script or module in headless Blender on host and copy its
+    outputs into out. blend is a .blend on the host to open first.
+    Returns (exit code, last lines)."""
     try:
         with Remote(host, sent, script) as remote:
-            code, tail = remote.run(module=module, args=args, timeout=timeout, show=show)
+            code, tail = remote.run(
+                module=module, args=args, blend=blend, timeout=timeout, show=show
+            )
             remote.fetch("out", out)
     except RemoteError as e:
         sys.exit(str(e))
@@ -315,7 +414,8 @@ def arguments(argv):
     parser = argparse.ArgumentParser(
         prog="blender",
         description="Run a Python script in Blender 5.3, headless or with a window, "
-        "on this host, in the Windows Blender from WSL, or on a fleet host, and "
+        "on this host, in the Windows Blender from WSL, on a fleet host or on a "
+        "Windows PC over ssh, and "
         "return what it writes to its output folder. Arguments after -- go to "
         "the script, which reads them from sys.argv after its own '--'.",
     )
@@ -327,7 +427,10 @@ def arguments(argv):
         "(default: SCRIPT-out in the current folder)",
     )
     where = parser.add_mutually_exclusive_group()
-    where.add_argument("--host", help="run on this fleet host, through cap")
+    where.add_argument(
+        "--host",
+        help="run on this fleet host, through cap, or on the Windows PC win:NAME, over ssh",
+    )
     where.add_argument("--windows", action="store_true", help="run the Windows Blender, from WSL")
     parser.add_argument(
         "--window", action="store_true", help="open a window; quits after the script"
@@ -338,6 +441,12 @@ def arguments(argv):
         help="start with the user's preferences and extensions, not factory settings",
     )
     parser.add_argument("--blend", type=Path, help="a .blend to open first")
+    parser.add_argument(
+        "--host-blend",
+        metavar="PATH",
+        help="with --host, a .blend already on that host to open first, "
+        "with the files it reads where it expects them",
+    )
     parser.add_argument(
         "--send",
         type=Path,
@@ -355,6 +464,8 @@ def arguments(argv):
     args = parser.parse_args(own)
     if args.host and (args.window or args.user or args.blend):
         parser.error("--host runs headless with factory settings and no --blend")
+    if args.host_blend and not args.host:
+        parser.error("--host-blend names a .blend on the --host")
     if not args.script.is_file():
         parser.error(f"no script at {args.script}")
     for path in args.send:
@@ -378,6 +489,7 @@ def main(argv=None):
             args=rest,
             out=args.out,
             sent=args.send,
+            blend=args.host_blend,
             timeout=args.timeout,
         )
     else:

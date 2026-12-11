@@ -31,14 +31,14 @@ commands in `blender_tools.cli`.
 | [`tools/build.py`](../tools/build.py)                             | Builds every extension and the extension repository into `dist/`.                                                                                             |
 | [`tools/demos.py`](../tools/demos.py)                             | Builds a demo `.blend` and its footage for each extension into `dist/demos/`, with `tools/open_clip.py` for the clips it leaves untracked.                    |
 | [`tools/install-blender.sh`](../tools/install-blender.sh)         | Downloads the Linux Blender 5.3 into `~/.cache/cap/blender/`.                                                                                                 |
-| [`tools/install-blender.ps1`](../tools/install-blender.ps1)       | Downloads the portable Windows Blender 5.3 into `%LOCALAPPDATA%\blender-tools\blender\` on a Windows PC run over ssh.                                         |
+| [`tools/install-blender.ps1`](../tools/install-blender.ps1)       | Downloads the portable Windows Blender 5.3 into `%LOCALAPPDATA%\blender-tools\blender\`.                                                                      |
 | [`tests/`](../tests/)                                             | pytest tests. `tests/blender/` holds scripts that tests and people run in Blender.                                                                            |
 
 `blender_tools.core` modules:
 
 | Module                                            | bpy | Role                                                                                                                                                                             |
 | ------------------------------------------------- | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`runner`](../blender_tools/core/runner.py)       | no  | Finds Blender and runs a script or module in it: on this host, in the Windows Blender from WSL, on a fleet host, or on a Windows PC over ssh. `bin/blender`.                     |
+| [`runner`](../blender_tools/core/runner.py)       | no  | Finds Blender and runs a script or module in it: on this host, in the Windows Blender from WSL, or on a fleet host. `bin/blender`.                                               |
 | [`farm`](../blender_tools/core/farm.py)           | no  | Splits frames into batches and runs them over fleet hosts, each taking the next batch when it finishes one; a failed batch goes back to the hosts still working.                 |
 | [`relocate`](../blender_tools/core/relocate.py)   | yes | Lists the files a `.blend` reads from outside itself, and points them at copies sent to another host.                                                                            |
 | [`session`](../blender_tools/core/session.py)     | yes | The Blender side of every run: runs the script, records `run.json`, and quits Blender.                                                                                           |
@@ -69,13 +69,13 @@ commands in `blender_tools.cli`.
 
 Every run goes through `blender_tools.core.runner`. It starts Blender with one
 `--python-expr` that puts the code root on `sys.path` and calls
-`blender_tools.core.session.start()`. A JSON spec after `--`, base64-encoded
-because cmd.exe on a Windows PC cannot quote JSON, names a script file or a
-module, its arguments, the output folder and the paths sent with it. The session
-runs the script as `__main__`, writes `run.json` in the output folder, and quits
-Blender with the script's exit code. In the background Blender quits when the
-script returns. With a window, a script can yield waits so the window draws.
-Blender quits when the steps end, and after the timeout in any case.
+`blender_tools.core.session.start()`. A base64-encoded JSON spec after `--`
+names a script file or a module, its arguments, the output folder and the paths
+sent with it. The session runs the script as `__main__`, writes `run.json` in
+the output folder, and quits Blender with the script's exit code. In the
+background Blender quits when the script returns. With a window, a script can
+yield waits so the window draws. Blender quits when the steps end, and after the
+timeout in any case.
 
 - On this host the output folder is the caller's.
 - The Windows Blender gets every path as a `C:\` or `\\wsl.localhost\` path from
@@ -90,11 +90,6 @@ Blender quits when the steps end, and after the timeout in any case.
   Each run gets `relocate`, the file's external paths from
   `blender_tools.core.relocate`, and the session points them at the sent copies
   before the script runs.
-- A Windows PC, named `win:NAME`, runs the same steps over
-  `ssh NAME '<cmd.exe line>'` with the `tar.exe` Windows ships. Its run folders
-  are under `%LOCALAPPDATA%\blender-tools\runs\`, and it installs Blender with
-  `tools/install-blender.ps1`. `bin/blender --host-blend PATH` opens a `.blend`
-  already on that host instead of sending it.
 
 A shell command such as `bin/track` builds a job, a JSON object with a `command`
 and a `report` path. It runs the addon's job module through `runner.run_local`.

@@ -16,6 +16,7 @@ keeps it as the `extensions` artifact.
 `mise run demos` builds a demo of each extension into `dist/demos/`: a zip of a
 `.blend` and the footage it opens, set up as far as the extension's first
 button. `uv run python tools/demos.py drop smoke` builds only those two, and
-`--clips DIR` keeps the rendered footage between runs. The `build` workflow
-keeps the zips as the `demos` artifact. [architecture.md](architecture.md) maps
-the code and says how to add an addon.
+`--clips DIR` keeps the rendered footage between runs. The `demos` workflow
+builds them on demand (`gh workflow run demos`) and keeps the zips as the
+`demos` artifact; pull requests check the builder through `tests/test_demos.py`.
+[architecture.md](architecture.md) maps the code and says how to add an addon.

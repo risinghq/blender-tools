@@ -6,9 +6,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-24.04
+    env:
+      PYTEST_ADDOPTS: --durations=25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the libraries Blender loads, and ffmpeg for bin/ingest
@@ -20,5 +26,11 @@ jobs:
         with:
           path: ~/.cache/cap/blender
           key: blender-${{ hashFiles('tools/install-blender.sh') }}
+      # tests/conftest.py renders the fixture clips once per change to their
+      # code or to Blender, and reads them from here otherwise.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/blender-tools/fixtures
+          key: fixtures-${{ hashFiles('tools/install-blender.sh', 'blender_tools/core/fixtures.py', 'blender_tools/core/panorama.py') }}
       - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
       - run: mise run check
